@@ -7,6 +7,7 @@ import logging
 import re
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, cast
 from urllib.parse import unquote_plus
@@ -423,16 +424,50 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(log_entry, default=str)
 
 
+@dataclass(frozen=True, slots=True)
+class _AccessLogArgs:
+    client_addr: str
+    method: str
+    path: str
+    http_version: str
+    status_code: int
+
+
+def _parse_access_args(record: logging.LogRecord) -> _AccessLogArgs | None:
+    """Read uvicorn's access-log args ``(client_addr, method, path, http_version, status_code)``.
+
+    Uvicorn sets ``client_addr``/``request_line``/``status_code`` attributes only
+    inside its text ``AccessFormatter`` (on a copy of the record), so every other
+    consumer has to derive them from ``record.args``. Returns ``None`` for any
+    record that is not in that shape.
+    """
+    args = record.args
+    if not isinstance(args, tuple) or len(args) != 5:
+        return None
+    client_addr, method, path, http_version, status_code = args
+    if not (
+        isinstance(client_addr, str)
+        and isinstance(method, str)
+        and isinstance(path, str)
+        and isinstance(http_version, str)
+        and isinstance(status_code, int)
+    ):
+        return None
+    return _AccessLogArgs(client_addr, method, path, http_version, status_code)
+
+
 class JsonAccessFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
+        access = _parse_access_args(record)
+        request_line = None if access is None else f"{access.method} {access.path} HTTP/{access.http_version}"
         log_entry: dict[str, JsonValue] = {
             "timestamp": datetime.fromtimestamp(record.created, tz=UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
             "level": record.levelname,
             "logger": record.name,
             "type": "access",
-            "client": getattr(record, "client_addr", None),
-            "request": cast(JsonValue, _redact_json_log_value(record, getattr(record, "request_line", None))),
-            "status": getattr(record, "status_code", None),
+            "client": None if access is None else access.client_addr,
+            "request": cast(JsonValue, _redact_json_log_value(record, request_line)),
+            "status": None if access is None else access.status_code,
         }
         return json.dumps(log_entry, default=str)
 
@@ -449,13 +484,10 @@ class SuccessfulHealthProbeAccessFilter(logging.Filter):
     """
 
     def filter(self, record: logging.LogRecord) -> bool:
-        args = record.args
-        if not isinstance(args, tuple) or len(args) < 5:
+        access = _parse_access_args(record)
+        if access is None:
             return True
-        path, status = args[2], args[4]
-        if not isinstance(path, str) or not isinstance(status, int):
-            return True
-        return not (path.split("?", 1)[0] in _HEALTH_PROBE_PATHS and 200 <= status < 300)
+        return not (access.path.split("?", 1)[0] in _HEALTH_PROBE_PATHS and 200 <= access.status_code < 300)
 
 
 type LogConfigValue = str | bool | None | dict[str, "LogConfigValue"]
