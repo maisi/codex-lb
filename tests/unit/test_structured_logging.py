@@ -318,10 +318,51 @@ def test_access_log_drops_successful_health_probes_only(monkeypatch, log_format)
     lines = stream.getvalue().splitlines()
     assert len(lines) == 3
     if log_format == "json":
+        entries = [json.loads(line) for line in lines]
+        assert [(entry["client"], entry["request"], entry["status"]) for entry in entries] == [
+            ("10.0.0.131:36272", "GET /health/ready HTTP/1.1", 503),
+            ("10.0.0.131:36272", "GET /v1/responses HTTP/1.1", 200),
+            ("10.0.0.131:36272", "GET /health/readyz HTTP/1.1", 200),
+        ]
+        assert all(entry["type"] == "access" for entry in entries)
         return
     assert "/health/ready" in lines[0] and "503" in lines[0]
     assert "/v1/responses" in lines[1]
     assert "/health/readyz" in lines[2]
+
+
+def test_json_access_formatter_redacts_oidc_callback_credentials():
+    record = logging.LogRecord(
+        "uvicorn.access",
+        logging.INFO,
+        __file__,
+        1,
+        '%s - "%s %s HTTP/%s" %d',
+        (
+            "10.0.0.7:5000",
+            "GET",
+            "/api/dashboard-auth/oidc/callback?code=auth-code-secret&state=flow-state-secret",
+            "1.1",
+            302,
+        ),
+        None,
+    )
+
+    entry = json.loads(JsonAccessFormatter().format(record))
+
+    assert entry["client"] == "10.0.0.7:5000"
+    assert entry["status"] == 302
+    assert entry["request"].startswith("GET /api/dashboard-auth/oidc/callback?")
+    assert "auth-code-secret" not in entry["request"]
+    assert "flow-state-secret" not in entry["request"]
+
+
+def test_json_access_formatter_leaves_fields_null_for_non_uvicorn_records():
+    record = logging.LogRecord("uvicorn.access", logging.INFO, __file__, 1, "plain message", None, None)
+
+    entry = json.loads(JsonAccessFormatter().format(record))
+
+    assert (entry["client"], entry["request"], entry["status"]) == (None, None, None)
 
 
 # --- rendered-record redaction backstop -------------------------------------
@@ -735,16 +776,15 @@ def test_json_formatter_leaves_secret_keyed_extras_alone_below_warning(json_form
 
 
 def test_json_access_formatter_redacts_request_line():
-    record = _record("", level=logging.INFO, name="uvicorn.access")
-    record.client_addr = "10.0.0.5:1234"
-    record.request_line = "GET /probe?target=" + runtime_basic_auth_url("u", "ACCESSPW", "h") + " HTTP/1.1"
-    record.status_code = 200
+    record = _record('%s - "%s %s HTTP/%s" %d', level=logging.INFO, name="uvicorn.access")
+    record.args = ("10.0.0.5:1234", "GET", "/probe?target=" + runtime_basic_auth_url("u", "ACCESSPW", "h"), "1.1", 200)
 
     parsed = json.loads(JsonAccessFormatter().format(record))
 
     assert "ACCESSPW" not in parsed["request"]
     assert parsed["request"] == "GET /probe?target=http://[REDACTED]@h HTTP/1.1"
     assert parsed["client"] == "10.0.0.5:1234"
+    assert parsed["status"] == 200
 
 
 def test_text_access_formatter_redacts_request_line():
