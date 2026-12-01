@@ -437,6 +437,27 @@ class JsonAccessFormatter(logging.Formatter):
         return json.dumps(log_entry, default=str)
 
 
+_HEALTH_PROBE_PATHS = frozenset({"/health", "/health/live", "/health/ready", "/health/startup"})
+
+
+class SuccessfulHealthProbeAccessFilter(logging.Filter):
+    """Drop access-log lines for successful health probes.
+
+    Load balancers and orchestrators probe readiness every few seconds, which
+    otherwise dominates the access log. Non-2xx probes are kept so failing
+    health checks stay visible.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if not isinstance(args, tuple) or len(args) < 5:
+            return True
+        path, status = args[2], args[4]
+        if not isinstance(path, str) or not isinstance(status, int):
+            return True
+        return not (path.split("?", 1)[0] in _HEALTH_PROBE_PATHS and 200 <= status < 300)
+
+
 type LogConfigValue = str | bool | None | dict[str, "LogConfigValue"]
 type LogConfig = dict[str, LogConfigValue]
 
@@ -472,6 +493,12 @@ def build_log_config() -> LogConfig:
             "datefmt": "%Y-%m-%dT%H:%M:%SZ",
             "use_colors": None,
         }
+
+    filters = config.setdefault("filters", {})
+    filters["successful_health_probes"] = {"()": "app.core.runtime_logging.SuccessfulHealthProbeAccessFilter"}
+    access_handler = handlers.get("access")
+    if isinstance(access_handler, dict):
+        access_handler["filters"] = [*access_handler.get("filters", []), "successful_health_probes"]
 
     # Uvicorn's stock config only wires uvicorn.* loggers. Attach the same
     # default handler to the root logger so application loggers such as
