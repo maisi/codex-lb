@@ -277,6 +277,53 @@ def test_build_log_config_exposes_app_loggers_via_root_handler(monkeypatch):
     get_settings.cache_clear()
 
 
+@pytest.mark.parametrize("log_format", ["text", "json"])
+def test_access_log_drops_successful_health_probes_only(monkeypatch, log_format):
+    import logging.config
+    from typing import cast
+
+    monkeypatch.setenv("CODEX_LB_LOG_FORMAT", log_format)
+    from app.core.config.settings import get_settings
+
+    get_settings.cache_clear()
+    config = cast(dict, build_log_config())
+    get_settings.cache_clear()
+    stream = io.StringIO()
+    handler = {**cast(dict, config["handlers"])["access"], "stream": stream}
+    logger_name = f"test.access.health_probe.{log_format}"
+    logging.config.dictConfig(
+        {
+            "version": 1,
+            "disable_existing_loggers": False,
+            "formatters": {"access": config["formatters"]["access"]},
+            "filters": config["filters"],
+            "handlers": {"access": handler},
+            "loggers": {logger_name: {"handlers": ["access"], "level": "INFO", "propagate": False}},
+        }
+    )
+    access_logger = logging.getLogger(logger_name)
+
+    # Same call shape uvicorn's HTTP protocols use for access lines.
+    def emit(path: str, status: int) -> None:
+        access_logger.info('%s - "%s %s HTTP/%s" %d', "10.0.0.131:36272", "GET", path, "1.1", status)
+
+    emit("/health/ready", 200)
+    emit("/health/live", 204)
+    emit("/health/startup?probe=1", 200)
+    emit("/health", 200)
+    emit("/health/ready", 503)
+    emit("/v1/responses", 200)
+    emit("/health/readyz", 200)
+
+    lines = stream.getvalue().splitlines()
+    assert len(lines) == 3
+    if log_format == "json":
+        return
+    assert "/health/ready" in lines[0] and "503" in lines[0]
+    assert "/v1/responses" in lines[1]
+    assert "/health/readyz" in lines[2]
+
+
 # --- rendered-record redaction backstop -------------------------------------
 
 
