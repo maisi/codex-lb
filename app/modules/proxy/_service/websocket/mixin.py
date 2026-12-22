@@ -463,6 +463,7 @@ from app.modules.proxy._service.websocket.helpers import (
     _wrapped_websocket_error_event,
 )
 from app.modules.proxy._service.websocket.protocol import _WebSocketServiceProtocol
+from app.modules.proxy.account_cache import is_account_reserved
 from app.modules.proxy.affinity import (
     _AffinityPolicy,
     _is_synthesized_turn_state,
@@ -2209,17 +2210,19 @@ class _WebSocketMixin:
                     payload = None
                     continue
 
+                account_reserved = account is not None and is_account_reserved(account.id)
                 if (
                     request_state is not None
                     and upstream is not None
                     and account is not None
-                    and request_state.affinity_policy.abandon_unavailable_legacy_owner
+                    and (request_state.affinity_policy.abandon_unavailable_legacy_owner or account_reserved)
                 ):
                     # Reusing the existing socket would bypass sticky
                     # selection, so the unavailable raw owner would never be
-                    # compared, tombstoned, or replaced. A restart is movable
-                    # only before dispatch and cannot retire a socket that
-                    # still owns another response.
+                    # compared, tombstoned, or replaced, and an account whose
+                    # reserved hours began would keep serving turns. A turn is
+                    # movable only before dispatch and cannot retire a socket
+                    # that still owns another response.
                     async with pending_lock:
                         restart_switch_blocked = _websocket_owner_switch_has_other_pending_requests(
                             request_state,
@@ -2237,8 +2240,8 @@ class _WebSocketMixin:
                             downstream_activity=downstream_activity,
                             error_code="stream_incomplete",
                             error_message=(
-                                "Goal restart cannot switch accounts while another response is still streaming; "
-                                "retry after the terminal frame."
+                                f"{'Reserved account' if account_reserved else 'Goal restart'} cannot switch "
+                                "accounts while another response is still streaming; retry after the terminal frame."
                             ),
                         )
                         request_state = None

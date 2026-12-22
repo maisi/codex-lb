@@ -44,6 +44,7 @@ from app.modules.accounts.auth_manager import AuthManager
 from app.modules.accounts.deletion import request_account_deletion_run
 from app.modules.accounts.mappers import build_account_summaries, build_account_usage_trends
 from app.modules.accounts.repository import AccountsRepository
+from app.modules.accounts.schedule import AccountSchedule, serialize_account_schedule
 from app.modules.accounts.schemas import (
     AccountAdditionalQuota,
     AccountAdditionalWindow,
@@ -70,6 +71,7 @@ from app.modules.proxy.account_cache import (
     get_account_selection_cache,
     mark_account_routing_unavailable,
     propagate_account_routing_change,
+    set_account_routing_schedule,
 )
 from app.modules.rate_limit_reset_credits.store import get_rate_limit_reset_credits_store
 from app.modules.usage.additional_quota_keys import (
@@ -654,6 +656,15 @@ class AccountsService:
         result = await self._repo.update_routing_policy(account_id, routing_policy)
         if result:
             get_account_selection_cache().invalidate()
+        return result
+
+    async def set_schedule(self, account_id: str, schedule: AccountSchedule | None) -> bool:
+        usage_schedule = None if schedule is None else serialize_account_schedule(schedule)
+        result = await self._repo.update_usage_schedule(account_id, usage_schedule)
+        if result:
+            set_account_routing_schedule(account_id, usage_schedule)
+            get_account_selection_cache().invalidate()
+            await propagate_account_routing_change()
         return result
 
     async def delete_account(self, account_id: str, *, delete_history: bool = False) -> bool:

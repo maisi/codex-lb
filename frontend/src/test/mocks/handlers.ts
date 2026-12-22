@@ -5,6 +5,7 @@ import type { InviteDescription } from "@/features/auth/schemas";
 import type { DashboardRole, DashboardUser } from "@/features/access/api";
 import type { AuditEntry, AuthProvider, RoleMapping, ScimToken } from "@/features/organisation/api";
 
+import { AccountScheduleUpdateRequestSchema } from "@/features/accounts/schemas";
 import {
   LIMIT_TYPES,
   LIMIT_WINDOWS,
@@ -1151,6 +1152,26 @@ export const handlers = [
       });
     },
   ),
+
+  http.put("/api/accounts/:accountId/schedule", async ({ params, request }) => {
+    const accountId = String(params.accountId);
+    const account = findAccount(accountId);
+    if (!account) {
+      return HttpResponse.json(
+        { error: { code: "account_not_found", message: "Account not found" } },
+        { status: 404 },
+      );
+    }
+    const payload = await parseJsonBody(request, AccountScheduleUpdateRequestSchema);
+    if (!payload) {
+      return HttpResponse.json(
+        { error: { code: "validation_error", message: "Invalid schedule payload" } },
+        { status: 422 },
+      );
+    }
+    account.schedule = payload.schedule;
+    return HttpResponse.json({ accountId, schedule: account.schedule });
+  }),
 
   http.patch("/api/accounts/:accountId", async ({ params, request }) => {
     const accountId = String(params.accountId);

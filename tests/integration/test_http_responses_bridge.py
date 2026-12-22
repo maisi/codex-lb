@@ -9022,11 +9022,13 @@ async def test_v1_responses_http_bridge_resumes_a_thread_whose_owner_was_retired
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("unavailable_because", ["paused", "reserved"])
 async def test_v1_responses_http_bridge_rebinds_immediately_when_the_owner_cannot_return(
     async_client,
     app_instance,
     monkeypatch,
     caplog,
+    unavailable_because,
 ):
     """#1707 without the wait: the first resume after the owner dies must serve.
 
@@ -9121,10 +9123,24 @@ async def test_v1_responses_http_bridge_rebinds_immediately_when_the_owner_canno
     async with service._http_bridge_lock:
         service._http_bridge_sessions.clear()
 
-    # The owner is paused. No grace elapses and no sweep runs.
-    async with SessionLocal() as session:
-        await session.execute(update(Account).where(Account.id == owner_account.id).values(status=AccountStatus.PAUSED))
-        await session.commit()
+    # The owner is paused or its reserved hours begin. No grace elapses and no
+    # sweep runs.
+    if unavailable_because == "paused":
+        async with SessionLocal() as session:
+            await session.execute(
+                update(Account).where(Account.id == owner_account.id).values(status=AccountStatus.PAUSED)
+            )
+            await session.commit()
+    else:
+        schedule = {
+            "timezone": "UTC",
+            "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+            "reservedFrom": "00:00",
+            "reservedUntil": "00:00",
+            "fiveHourBuffer": False,
+        }
+        saved = await async_client.put(f"/api/accounts/{owner_account.id}/schedule", json={"schedule": schedule})
+        assert saved.status_code == 200
 
     caplog.set_level(logging.INFO, logger="app.modules.proxy.service")
     second = await asyncio.wait_for(

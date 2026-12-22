@@ -38,6 +38,7 @@ from app.core.errors import PREVIOUS_RESPONSE_OWNER_UNAVAILABLE_MESSAGE
 from app.core.utils.request_id import get_request_id
 from app.db.models import Account, AccountStatus, ApiKeyUsageReservation, RequestLog
 from app.db.session import SessionLocal
+from app.modules.accounts.schedule import SCHEDULE_DAYS, AccountSchedule, serialize_account_schedule
 from app.modules.api_keys.repository import ApiKeysRepository
 from app.modules.api_keys.service import (
     ApiKeyCreateData,
@@ -47,6 +48,7 @@ from app.modules.api_keys.service import (
     LimitRuleInput,
 )
 from app.modules.proxy._service.websocket import mixin as websocket_mixin_module
+from app.modules.proxy.account_cache import set_account_routing_schedule
 from app.modules.proxy.affinity import _codex_session_selection_key
 from app.modules.proxy.capability_routing import (
     REQUIRED_CAPABILITY_HEADER,
@@ -4312,6 +4314,123 @@ def test_backend_responses_websocket_goal_restart_retires_reused_socket_and_keep
     replacement_payload = json.loads(replacement_upstream.sent_text[0])
     assert "previous_response_id" not in replacement_payload
     assert replacement_payload["input"] == [first_input, retained_output, continued_input]
+
+
+def _response_messages(response_id: str, *event_types: str) -> list[_FakeUpstreamMessage]:
+    return [
+        _FakeUpstreamMessage(
+            "text",
+            text=json.dumps(
+                {
+                    "type": event_type,
+                    "response": {"id": response_id, "status": event_type.removeprefix("response.")},
+                },
+                separators=(",", ":"),
+            ),
+        )
+        for event_type in event_types
+    ]
+
+
+def _install_scheduled_account_upstreams(
+    monkeypatch: pytest.MonkeyPatch,
+    upstreams: list[tuple[str, _FakeUpstreamWebSocket]],
+) -> list[dict[str, str]]:
+    """Serve each upstream connect from ``upstreams`` and return the headers it was opened with."""
+    pending = deque(upstreams)
+    connect_headers: list[dict[str, str]] = []
+
+    class _FakeSettingsCache:
+        async def get(self):
+            return _websocket_settings()
+
+    async def allow_firewall(_websocket):
+        return None
+
+    async def allow_proxy_api_key(_authorization: str | None, *, request: object | None = None):
+        del request
+        return None
+
+    async def fake_connect_proxy_websocket(self, headers, **kwargs):
+        del self, kwargs
+        connect_headers.append(dict(headers))
+        account_id, upstream = pending.popleft()
+        return SimpleNamespace(id=account_id), upstream
+
+    monkeypatch.setattr(proxy_api_module, "_websocket_firewall_denial_response", allow_firewall)
+    monkeypatch.setattr(proxy_api_module, "validate_proxy_api_key_authorization", allow_proxy_api_key)
+    monkeypatch.setattr(proxy_module, "get_settings_cache", lambda: _FakeSettingsCache())
+    monkeypatch.setattr(proxy_module.ProxyService, "_connect_proxy_websocket", fake_connect_proxy_websocket)
+    return connect_headers
+
+
+_ALWAYS_RESERVED = serialize_account_schedule(
+    AccountSchedule(
+        timezone="UTC",
+        days=SCHEDULE_DAYS,
+        reserved_from="00:00",
+        reserved_until="00:00",
+        five_hour_buffer=False,
+    )
+)
+
+
+def test_backend_responses_websocket_leaves_a_reserved_account_at_the_next_turn(app_instance, monkeypatch):
+    completed = ("response.created", "response.completed")
+    daytime = _SequencedUpstreamWebSocket(
+        [],
+        deferred_message_batches=[_response_messages("resp_1", *completed), _response_messages("resp_2", *completed)],
+    )
+    replacement = _FakeUpstreamWebSocket(_response_messages("resp_3", *completed))
+    connect_headers = _install_scheduled_account_upstreams(
+        monkeypatch, [("acct_schedule_ws", daytime), ("acct_schedule_ws_other", replacement)]
+    )
+
+    with TestClient(app_instance) as client:
+        with client.websocket_connect("/backend-api/codex/responses") as websocket:
+            received: list[str] = []
+            for turn in range(3):
+                if turn == 2:
+                    # The reserved hours begin between two turns of an open socket.
+                    set_account_routing_schedule("acct_schedule_ws", _ALWAYS_RESERVED)
+                websocket.send_text(
+                    json.dumps({"type": "response.create", "model": "gpt-5.4", "input": f"turn {turn}"})
+                )
+                for _ in completed:
+                    received.append(json.loads(websocket.receive_text())["response"]["id"])
+
+    assert received == ["resp_1", "resp_1", "resp_2", "resp_2", "resp_3", "resp_3"]
+    assert len(daytime.sent_text) == 2
+    assert daytime.closed is True
+    assert len(replacement.sent_text) == 1
+    assert "x-codex-turn-state" not in connect_headers[1]
+
+
+def test_backend_responses_websocket_lets_a_streaming_response_finish_on_a_reserved_account(app_instance, monkeypatch):
+    streaming = _FakeUpstreamWebSocket(_response_messages("resp_streaming", "response.created"))
+    connect_headers = _install_scheduled_account_upstreams(monkeypatch, [("acct_schedule_ws", streaming)])
+
+    with TestClient(app_instance) as client:
+        with client.websocket_connect("/backend-api/codex/responses") as websocket:
+            websocket.send_text(json.dumps({"type": "response.create", "model": "gpt-5.4", "input": "long turn"}))
+            assert json.loads(websocket.receive_text())["type"] == "response.created"
+
+            set_account_routing_schedule("acct_schedule_ws", _ALWAYS_RESERVED)
+            websocket.send_text(json.dumps({"type": "response.create", "model": "gpt-5.4", "input": "second turn"}))
+            rejected = json.loads(websocket.receive_text())
+            assert rejected["type"] == "response.failed"
+            assert rejected["response"]["error"]["code"] == "stream_incomplete"
+            assert "Reserved account" in rejected["response"]["error"]["message"]
+            assert streaming.closed is False
+
+            [completion] = _response_messages("resp_streaming", "response.completed")
+            assert client.portal is not None
+            client.portal.call(streaming._messages.put, completion)
+            finished = json.loads(websocket.receive_text())
+
+    assert (finished["type"], finished["response"]["id"]) == ("response.completed", "resp_streaming")
+    assert len(streaming.sent_text) == 1
+    assert len(connect_headers) == 1
 
 
 def test_backend_responses_websocket_reconnect_keeps_session_affinity_with_fresh_generated_turn_states(

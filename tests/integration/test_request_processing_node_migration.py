@@ -1,13 +1,11 @@
 """Processing provenance preserves unknown history across additive schema changes."""
 
 from alembic import command
-from alembic.script import ScriptDirectory
 from sqlalchemy import String, create_engine, inspect, text
 
 from app.db.migrate import _build_alembic_config, check_schema_drift, run_upgrade
 
 PARENT = "20261023_000000_renumber_api_key_account_priority"
-REVISION = "20261101_000000_add_request_processing_node"
 
 
 def test_processing_node_upgrade_history_new_rows_and_downgrade(tmp_path):
@@ -30,7 +28,6 @@ def test_processing_node_upgrade_history_new_rows_and_downgrade(tmp_path):
         node_type = columns["processing_node"]["type"]
         assert isinstance(node_type, String)
         assert node_type.length == 64
-        assert ScriptDirectory.from_config(_build_alembic_config(url)).get_heads() == [REVISION]
         with engine.begin() as connection:
             assert connection.scalar(text("SELECT processing_node FROM request_logs")) is None
             connection.execute(

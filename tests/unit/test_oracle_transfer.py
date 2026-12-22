@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from alembic import command
 from cryptography.fernet import Fernet
-from sqlalchemy import Column, Enum, create_engine, event, select, text
+from sqlalchemy import Column, Enum, MetaData, Table, create_engine, event, select, text
 from sqlalchemy.engine import Connection, Engine
 
 import app.db.migrate as migrate
@@ -411,10 +411,11 @@ def test_older_source_is_upgraded_only_in_private_snapshot(source: Path, target:
     url = f"sqlite:///{source}"
     parent = "20260929_000000_merge_upstream_post_beta9_and_fork"
     command.downgrade(migrate._build_alembic_config(url), parent)
-    accounts = Base.metadata.tables["accounts"]
     assignments = Base.metadata.tables["api_key_accounts"]
     source_engine = _sqlite_engine(source)
     try:
+        # The downgraded source predates columns the current model declares.
+        accounts = Table("accounts", MetaData(), autoload_with=source_engine)
         with source_engine.begin() as connection:
             account = dict(connection.execute(select(accounts)).mappings().one())
             connection.execute(accounts.insert().values(**{**account, "id": "second-account"}))

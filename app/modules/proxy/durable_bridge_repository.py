@@ -36,6 +36,7 @@ from app.db.models import (
 )
 from app.db.oracle_dml import oracle_insert_if_absent, oracle_upsert
 from app.db.session import sqlite_writer_section
+from app.modules.accounts.schedule import account_reservation
 from app.modules.proxy.account_eligibility import HARD_OWNER_UNAVAILABLE_STATUSES
 from app.modules.proxy.continuity import (
     HTTP_BRIDGE_ACCOUNT_NEUTRAL_REPLAY_KEY_PREFIX,
@@ -3667,6 +3668,7 @@ class DurableBridgeRepository:
         *,
         expected_account_id: str,
         recovery_deadline_epoch: int,
+        now: float,
     ) -> bool:
         """Retire one row's owner now, when it cannot return before the deadline.
 
@@ -3675,7 +3677,8 @@ class DurableBridgeRepository:
         this owner come back before the request that is waiting on it gives up?
         ``reset_at`` is the answer for a rate or quota limit; ``paused``,
         ``reauth_required`` and ``deactivated`` carry no horizon at all, so the
-        answer for them is always no.
+        answer for them is always no. An owner reserved by its schedule keeps a
+        routable status; the end of its reserved hours is its horizon.
 
         Mirrors ``StickySessionsRepository.abandon_legacy_session_header_owner_if_unavailable``,
         including why the account row is locked first: PostgreSQL evaluates the
@@ -3693,37 +3696,44 @@ class DurableBridgeRepository:
         if not session_id or not expected_account_id:
             return False
         owner_status_lock = (
-            select(Account.status, Account.reset_at).where(Account.id == expected_account_id).with_for_update()
+            select(Account.status, Account.reset_at, Account.usage_schedule)
+            .where(Account.id == expected_account_id)
+            .with_for_update()
         )
-        unavailable_owner = select(Account.id).where(
-            Account.id == expected_account_id,
+        unavailable = and_(
             Account.status.in_(HARD_OWNER_UNAVAILABLE_STATUSES),
             or_(Account.reset_at.is_(None), Account.reset_at >= recovery_deadline_epoch),
         )
-        statement = (
-            update(HttpBridgeSessionRecord)
-            .where(
-                HttpBridgeSessionRecord.id == session_id,
-                HttpBridgeSessionRecord.account_id == expected_account_id,
-                HttpBridgeSessionRecord.continuity_abandoned_at.is_(None),
-                HttpBridgeSessionRecord.continuity_abandonment_scope.is_(None),
-                HttpBridgeSessionRecord.account_id.in_(unavailable_owner),
-            )
-            .values(continuity_abandonment_scope=_REQUEST_PATH_ABANDONMENT_SCOPE)
-            .returning(HttpBridgeSessionRecord.id)
-        )
         async with sqlite_writer_section():
             locked = (await self._session.execute(owner_status_lock)).one_or_none()
-            if locked is None or locked[0] not in HARD_OWNER_UNAVAILABLE_STATUSES:
+            if locked is None:
                 await self._session.commit()
                 return False
-            owner_reset_at = locked[1]
-            if owner_reset_at is not None and owner_reset_at < recovery_deadline_epoch:
+            owner_status, owner_reset_at, usage_schedule = locked
+            reservation = account_reservation(usage_schedule, now)
+            if reservation is not None and (reservation.until is None or reservation.until >= recovery_deadline_epoch):
+                unavailable = Account.usage_schedule == usage_schedule
+            elif owner_status not in HARD_OWNER_UNAVAILABLE_STATUSES or (
                 # The owner is expected back inside the window the caller is
                 # willing to wait, so waiting keeps the upstream prompt cache
                 # instead of forcing a full resend onto another account.
+                owner_reset_at is not None and owner_reset_at < recovery_deadline_epoch
+            ):
                 await self._session.commit()
                 return False
+            unavailable_owner = select(Account.id).where(Account.id == expected_account_id, unavailable)
+            statement = (
+                update(HttpBridgeSessionRecord)
+                .where(
+                    HttpBridgeSessionRecord.id == session_id,
+                    HttpBridgeSessionRecord.account_id == expected_account_id,
+                    HttpBridgeSessionRecord.continuity_abandoned_at.is_(None),
+                    HttpBridgeSessionRecord.continuity_abandonment_scope.is_(None),
+                    HttpBridgeSessionRecord.account_id.in_(unavailable_owner),
+                )
+                .values(continuity_abandonment_scope=_REQUEST_PATH_ABANDONMENT_SCOPE)
+                .returning(HttpBridgeSessionRecord.id)
+            )
             result = await self._session.execute(statement)
             await self._session.commit()
         return result.scalar_one_or_none() is not None

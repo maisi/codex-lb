@@ -12,6 +12,8 @@ import {
   AccountsResponseSchema,
   AccountRoutingPolicyUpdateRequestSchema,
   AccountRoutingPolicyUpdateResponseSchema,
+  AccountScheduleUpdateRequestSchema,
+  AccountScheduleUpdateResponseSchema,
   AccountUsageResetConsumeRequestSchema,
   AccountUsageResetConsumeResponseSchema,
   AccountUsageResetCreditsResponseSchema,
@@ -32,6 +34,7 @@ import {
 } from "@/features/accounts/schemas";
 import type {
   AccountRoutingPolicy,
+  AccountSchedule,
   AccountUsageResetConsumeRequest,
 } from "@/features/accounts/schemas";
 
@@ -99,6 +102,15 @@ export function updateAccountRoutingPolicy(
   return put(
     `${ACCOUNTS_BASE_PATH}/${encodeURIComponent(accountId)}/routing-policy`,
     AccountRoutingPolicyUpdateResponseSchema,
+    { body: payload },
+  );
+}
+
+export function updateAccountSchedule(accountId: string, schedule: AccountSchedule | null) {
+  const payload = AccountScheduleUpdateRequestSchema.parse({ schedule });
+  return put(
+    `${ACCOUNTS_BASE_PATH}/${encodeURIComponent(accountId)}/schedule`,
+    AccountScheduleUpdateResponseSchema,
     { body: payload },
   );
 }

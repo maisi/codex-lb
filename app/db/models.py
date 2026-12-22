@@ -144,6 +144,10 @@ class Account(Base):
         server_default=false(),
         nullable=False,
     )
+    # Hours the operator keeps this account out of the pool, as JSON written by
+    # ``app.modules.accounts.schedule``. NULL means no schedule. Whether the
+    # account is reserved right now is derived from it, never stored.
+    usage_schedule: Mapped[str | None] = mapped_column(String(512), nullable=True)
     # Pending-deletion marker: set by the fast DELETE path, consumed by the
     # background deletion worker, cleared only by a credential replacement
     # (re-import/reauth) that supersedes the deletion. Non-NULL rows are

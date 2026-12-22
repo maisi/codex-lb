@@ -34,6 +34,7 @@ describe("AccountDetail", () => {
         onResetCredit={vi.fn()}
         onLimitWarmupChange={vi.fn()}
         onRoutingPolicyChange={onRoutingPolicyChange}
+        onScheduleSave={vi.fn()}
         onSecurityWorkAuthorizedChange={vi.fn()}
       />,
     );
@@ -66,6 +67,7 @@ describe("AccountDetail", () => {
         onResetCredit={vi.fn()}
         onLimitWarmupChange={vi.fn()}
         onRoutingPolicyChange={vi.fn()}
+        onScheduleSave={vi.fn()}
         onSecurityWorkAuthorizedChange={vi.fn()}
         onProxyBindingSave={onProxyBindingSave}
         upstreamProxyAdmin={createUpstreamProxyAdmin({
@@ -101,6 +103,7 @@ describe("AccountDetail", () => {
         onResetCredit={vi.fn()}
         onLimitWarmupChange={vi.fn()}
         onRoutingPolicyChange={vi.fn()}
+        onScheduleSave={vi.fn()}
         onSecurityWorkAuthorizedChange={vi.fn()}
         resetCredits={{ availableCount: 2 }}
       />,

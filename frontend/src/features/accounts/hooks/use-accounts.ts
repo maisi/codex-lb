@@ -20,10 +20,12 @@ import {
   updateAccount,
   updateAccountLimitWarmup,
   updateAccountRoutingPolicy,
+  updateAccountSchedule,
   warmupAccount,
 } from "@/features/accounts/api";
 import type {
   AccountRoutingPolicy,
+  AccountSchedule,
   AccountUsageResetConsumeResponse,
 } from "@/features/accounts/schemas";
 
@@ -226,6 +228,21 @@ export function useAccountMutations() {
     },
   });
 
+  const scheduleMutation = useMutation({
+    mutationFn: ({ accountId, schedule }: { accountId: string; schedule: AccountSchedule | null }) =>
+      updateAccountSchedule(accountId, schedule),
+    // Awaits the account list only, so the card leaves its draft once the stored
+    // schedule is back without waiting for queries that reach the upstream.
+    onSuccess: async (data) => {
+      toast.success(t(data.schedule ? "accounts.toasts.scheduleSaved" : "accounts.toasts.scheduleRemoved"));
+      void queryClient.invalidateQueries({ queryKey: ["dashboard", "overview"] });
+      await queryClient.invalidateQueries({ queryKey: ["accounts", "list"] });
+    },
+    onError: (error: Error) => {
+      toast.error(error.message || t("accounts.toasts.scheduleUpdateFailed"));
+    },
+  });
+
   const exportAuthMutation = useMutation({
     mutationFn: exportAccountAuth,
     onSuccess: () => {
@@ -279,6 +296,7 @@ export function useAccountMutations() {
     exportAuthMutation,
     limitWarmupMutation,
     routingPolicyMutation,
+    scheduleMutation,
     updateMutation,
     resetCreditConsumeMutation,
   };

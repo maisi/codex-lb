@@ -508,6 +508,7 @@ class _RetiringStaleOwnerStickySessionsRepository(_StubStickySessionsRepository)
         *,
         kind: StickySessionKind,
         expected_account_id: str,
+        now: float,
     ) -> bool:
         assert kind == StickySessionKind.CODEX_SESSION
         assert self.account_ids_by_key is not None
@@ -534,6 +535,7 @@ class _LosingRetirementRaceStickySessionsRepository(_RetiringStaleOwnerStickySes
         *,
         kind: StickySessionKind,
         expected_account_id: str,
+        now: float,
     ) -> bool:
         assert kind == StickySessionKind.CODEX_SESSION
         assert self.account_ids_by_key is not None

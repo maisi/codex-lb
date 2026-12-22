@@ -13,11 +13,13 @@ from app.core.usage.types import UsageTrendBucket, UsageWindowRow
 from app.core.utils.masking import mask_email
 from app.core.utils.time import from_epoch_seconds
 from app.db.models import Account, AccountLimitWarmup, AccountStatus, UsageHistory
+from app.modules.accounts.schedule import account_reservation, load_account_schedule
 from app.modules.accounts.schemas import (
     AccountAdditionalQuota,
     AccountAuthStatus,
     AccountLimitWarmupStatus,
     AccountRequestUsage,
+    AccountScheduleSettings,
     AccountSummary,
     AccountTokenStatus,
     AccountUsage,
@@ -259,6 +261,8 @@ def _account_to_summary(
         reset_at_primary = None
         window_minutes_primary = None
 
+    reservation = account_reservation(account.usage_schedule, now_epoch)
+
     return AccountSummary(
         account_id=account.id,
         chatgpt_account_id=None if redact_identity else account.chatgpt_account_id,
@@ -271,6 +275,9 @@ def _account_to_summary(
         plan_type=plan_type,
         status=effective_status.value,
         routing_policy=_normalize_account_routing_policy(account.routing_policy),
+        schedule=_account_schedule_settings(account.usage_schedule),
+        reserved=reservation is not None,
+        reserved_until=from_epoch_seconds(reservation.until) if reservation and reservation.until else None,
         security_work_authorized=bool(account.security_work_authorized),
         remote=vend_authority_for_account(account, config_settings.get_settings()) is not None,
         usage=AccountUsage(
@@ -311,6 +318,11 @@ def _normalize_account_routing_policy(value: str | None) -> str:
     if value in _ACCOUNT_ROUTING_POLICIES:
         return value
     return "normal"
+
+
+def _account_schedule_settings(usage_schedule: str | None) -> AccountScheduleSettings | None:
+    schedule = load_account_schedule(usage_schedule) if usage_schedule is not None else None
+    return None if schedule is None else AccountScheduleSettings.model_validate(schedule, from_attributes=True)
 
 
 def _latest_usage_recorded_at(*entries: UsageHistory | None) -> datetime | None:

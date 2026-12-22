@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import time
 from collections.abc import AsyncIterator, Callable
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import select, update
@@ -16,6 +17,7 @@ from app.db.models import (
     HttpBridgeSessionAlias,
     HttpBridgeSessionRecord,
 )
+from app.modules.accounts.schedule import SCHEDULE_DAYS, AccountSchedule, serialize_account_schedule
 from app.modules.proxy.account_eligibility import HARD_OWNER_UNAVAILABLE_STATUSES
 from app.modules.proxy.durable_bridge_coordinator import DurableBridgeSessionCoordinator
 from app.modules.proxy.durable_bridge_repository import DurableBridgeRepository
@@ -50,11 +52,13 @@ async def _add_account(
     status: AccountStatus,
     *,
     reset_at: int | None = None,
+    usage_schedule: str | None = None,
 ) -> None:
     async with factory() as session:
         session.add(
             Account(
                 id=account_id,
+                usage_schedule=usage_schedule,
                 email=f"{account_id}@example.com",
                 plan_type="pro",
                 access_token_encrypted=b"a",
@@ -511,6 +515,7 @@ async def _retire_now(
             session_id,
             expected_account_id=account_id,
             recovery_deadline_epoch=deadline_epoch,
+            now=time.time(),
         )
 
 
@@ -600,6 +605,71 @@ async def test_request_path_never_retires_a_healthy_owner(
         account_id="acc-active",
         deadline_epoch=_epoch_in(7200),
     )
+
+
+def _reserved_for(duration: timedelta) -> str:
+    start = datetime.now(timezone.utc) - timedelta(hours=1)
+    return serialize_account_schedule(
+        AccountSchedule(
+            timezone="UTC",
+            days=SCHEDULE_DAYS,
+            reserved_from=start.strftime("%H:%M"),
+            reserved_until=(datetime.now(timezone.utc) + duration).strftime("%H:%M"),
+            five_hour_buffer=False,
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "reserved_for", "retired"),
+    [
+        (AccountStatus.ACTIVE, timedelta(hours=8), True),
+        # Back before the request gives up, so waiting keeps the prompt cache.
+        (AccountStatus.ACTIVE, timedelta(minutes=30), False),
+        # The pause outlasts the schedule and still decides on its own.
+        (AccountStatus.PAUSED, timedelta(minutes=30), True),
+    ],
+)
+async def test_request_path_treats_the_end_of_reserved_hours_as_the_horizon(
+    async_session_factory: Callable[[], AsyncSession],
+    coordinator: DurableBridgeSessionCoordinator,
+    status: AccountStatus,
+    reserved_for: timedelta,
+    retired: bool,
+) -> None:
+    await _add_account(async_session_factory, "acc-reserved", status, usage_schedule=_reserved_for(reserved_for))
+    session_id = await _claim(coordinator, account_id="acc-reserved")
+
+    assert (
+        await _retire_now(
+            async_session_factory,
+            session_id=session_id,
+            account_id="acc-reserved",
+            deadline_epoch=_epoch_in(7200),
+        )
+        is retired
+    )
+
+    lookup = await _lookup(coordinator)
+    assert lookup is not None
+    assert lookup.continuity_abandoned is retired
+
+
+async def test_scheduled_sweep_keeps_an_owner_that_is_only_reserved(
+    async_session_factory: Callable[[], AsyncSession],
+    coordinator: DurableBridgeSessionCoordinator,
+) -> None:
+    """It comes back on its own every day; a dormant thread can wait for it."""
+    await _add_account(
+        async_session_factory,
+        "acc-reserved",
+        AccountStatus.ACTIVE,
+        usage_schedule=_reserved_for(timedelta(hours=8)),
+    )
+    await _claim(coordinator, account_id="acc-reserved")
+    await _age_row(async_session_factory, seconds=_GRACE.total_seconds() + 60)
+
+    assert await _retire(async_session_factory) == 0
 
 
 async def test_request_path_retirement_requires_the_expected_owner(

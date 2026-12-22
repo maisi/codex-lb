@@ -13479,9 +13479,9 @@ def test_full_resend_without_goal_marker_cannot_abandon_legacy_owner():
 async def test_unavailable_owner_tombstone_locks_account_status_before_retirement() -> None:
     from sqlalchemy.dialects import postgresql
 
+    owner = SimpleNamespace(status=AccountStatus.ACTIVE, usage_schedule=None)
     fake_session = SimpleNamespace(
-        scalar=AsyncMock(return_value=AccountStatus.ACTIVE),
-        execute=AsyncMock(),
+        execute=AsyncMock(return_value=SimpleNamespace(one_or_none=lambda: owner)),
         commit=AsyncMock(),
     )
     repo = StickySessionsRepository(cast(Any, fake_session))
@@ -13490,13 +13490,15 @@ async def test_unavailable_owner_tombstone_locks_account_status_before_retiremen
         "goal-restart-lock",
         kind=StickySessionKind.CODEX_SESSION,
         expected_account_id="acc-recovered-before-lock",
+        now=0.0,
     )
 
     assert retired is False
-    status_statement = fake_session.scalar.await_args.args[0]
+    # Only the locking read ran; the retirement itself was never issued.
+    fake_session.execute.assert_awaited_once()
+    status_statement = fake_session.execute.await_args.args[0]
     compiled = str(status_statement.compile(dialect=postgresql.dialect()))
     assert "FOR UPDATE" in compiled
-    fake_session.execute.assert_not_awaited()
     fake_session.commit.assert_awaited_once()
 
 

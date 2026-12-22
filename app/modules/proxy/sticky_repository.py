@@ -15,6 +15,7 @@ from app.core.utils.time import naive_utc_to_epoch, to_utc_naive, utcnow
 from app.db.models import Account, AccountStatus, StickySession, StickySessionKind
 from app.db.oracle_dml import oracle_insert_if_absent, oracle_upsert
 from app.db.session import sqlite_writer_section
+from app.modules.accounts.schedule import account_reservation
 from app.modules.sticky_sessions.schemas import StickySessionSortBy, StickySessionSortDir
 
 # Each (key, kind) pair in delete_entries contributes 2 bind parameters to
@@ -433,6 +434,7 @@ class StickySessionsRepository:
         *,
         kind: StickySessionKind,
         expected_account_id: str,
+        now: float,
     ) -> bool:
         """Abandon only session-header interpretation of an unavailable raw owner."""
 
@@ -449,43 +451,46 @@ class StickySessionsRepository:
         # row and the stale snapshot can still authorize a tombstone. Locking
         # the status owner makes recovery and retirement serialize; the sticky
         # owner predicate below independently keeps concurrent rebinds safe.
-        owner_status_lock = select(Account.status).where(Account.id == expected_account_id).with_for_update()
-        # Retain account status inside the UPDATE as a second, database-level
-        # invariant. The lock is the concurrency guarantee; this predicate
-        # prevents future refactors from turning a prior status observation
-        # into unconditional retirement.
-        unavailable_owner = select(Account.id).where(
-            Account.id == expected_account_id,
-            Account.status.in_(unavailable_statuses),
-        )
-        statement = (
-            update(StickySession)
-            .where(
-                StickySession.key == key,
-                StickySession.kind == kind,
-                StickySession.account_id == expected_account_id,
-                StickySession.continuity_abandoned_at.is_(None),
-                StickySession.continuity_abandonment_scope.is_(None),
-                StickySession.account_id.in_(unavailable_owner),
-            )
-            # The scope column is the new reader's marker. Keep the legacy
-            # timestamp NULL: older replicas know only that timestamp, so they
-            # continue to treat account_id as hard ownership instead of
-            # globally abandoning and rebinding a colliding explicit turn
-            # state. New readers use typed scope, never key shape, to decide
-            # which source may ignore the retained owner.
-            .values(
-                updated_at=func.now(),
-                continuity_abandoned_at=None,
-                continuity_abandonment_scope=_SESSION_HEADER_ABANDONMENT_SCOPE,
-            )
-            .returning(StickySession.key)
+        owner_lock = (
+            select(Account.status, Account.usage_schedule).where(Account.id == expected_account_id).with_for_update()
         )
         async with sqlite_writer_section():
-            owner_status = await self._session.scalar(owner_status_lock)
-            if owner_status not in unavailable_statuses:
+            owner = (await self._session.execute(owner_lock)).one_or_none()
+            # Retain the observed reason inside the UPDATE as a second,
+            # database-level invariant. The lock is the concurrency guarantee;
+            # this predicate prevents future refactors from turning a prior
+            # observation into unconditional retirement.
+            if owner is not None and owner.status in unavailable_statuses:
+                unavailable = Account.status.in_(unavailable_statuses)
+            elif owner is not None and account_reservation(owner.usage_schedule, now) is not None:
+                unavailable = Account.usage_schedule == owner.usage_schedule
+            else:
                 await self._session.commit()
                 return False
+            unavailable_owner = select(Account.id).where(Account.id == expected_account_id, unavailable)
+            statement = (
+                update(StickySession)
+                .where(
+                    StickySession.key == key,
+                    StickySession.kind == kind,
+                    StickySession.account_id == expected_account_id,
+                    StickySession.continuity_abandoned_at.is_(None),
+                    StickySession.continuity_abandonment_scope.is_(None),
+                    StickySession.account_id.in_(unavailable_owner),
+                )
+                # The scope column is the new reader's marker. Keep the legacy
+                # timestamp NULL: older replicas know only that timestamp, so they
+                # continue to treat account_id as hard ownership instead of
+                # globally abandoning and rebinding a colliding explicit turn
+                # state. New readers use typed scope, never key shape, to decide
+                # which source may ignore the retained owner.
+                .values(
+                    updated_at=func.now(),
+                    continuity_abandoned_at=None,
+                    continuity_abandonment_scope=_SESSION_HEADER_ABANDONMENT_SCOPE,
+                )
+                .returning(StickySession.key)
+            )
             result = await self._session.execute(statement)
             await self._session.commit()
         return result.scalar_one_or_none() is not None

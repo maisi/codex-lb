@@ -65,6 +65,26 @@ export const AccountAdditionalQuotaSchema = z.object({
   secondaryWindow: AccountAdditionalWindowSchema.nullable().optional(),
 });
 
+export const ACCOUNT_SCHEDULE_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
+
+// Hours the operator keeps the account out of the pool. A range that ends at or
+// before its start runs into the next day; ``days`` names the day it starts on.
+export const AccountScheduleSchema = z.object({
+  timezone: z.string(),
+  days: z.array(z.enum(ACCOUNT_SCHEDULE_DAYS)),
+  reservedFrom: z.string(),
+  reservedUntil: z.string(),
+  fiveHourBuffer: z.boolean(),
+});
+
+export const AccountScheduleUpdateRequestSchema = z.object({
+  schedule: AccountScheduleSchema.nullable(),
+});
+
+export const AccountScheduleUpdateResponseSchema = AccountScheduleUpdateRequestSchema.extend({
+  accountId: z.string(),
+});
+
 export const AccountSummarySchema = z.object({
   accountId: z.string(),
   chatgptAccountId: z.string().nullable().optional(),
@@ -77,6 +97,9 @@ export const AccountSummarySchema = z.object({
   planType: z.string(),
   routingPolicy: z.enum(["normal", "burn_first", "preserve"]).optional(),
   status: z.string(),
+  schedule: AccountScheduleSchema.nullable().optional(),
+  reserved: z.boolean().optional(),
+  reservedUntil: z.iso.datetime({ offset: true }).nullable().optional(),
   securityWorkAuthorized: z.boolean().optional(),
   // True when this instance borrows the account's tokens from a peer (token
   // vending). Remote accounts are recovered via Force Probe (a vend check),
@@ -356,6 +379,8 @@ export type RateLimitResetCreditsSnapshot = z.infer<
 export type ConsumeRateLimitResetCreditResponse = z.infer<
   typeof ConsumeRateLimitResetCreditResponseSchema
 >;
+export type AccountSchedule = z.infer<typeof AccountScheduleSchema>;
+export type AccountScheduleDay = (typeof ACCOUNT_SCHEDULE_DAYS)[number];
 export type AccountRoutingPolicy = z.infer<typeof AccountRoutingPolicySchema>;
 export type AccountAliasResponse = z.infer<typeof AccountAliasResponseSchema>;
 export type AccountLimitWarmupStatus = z.infer<
