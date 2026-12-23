@@ -99,7 +99,7 @@ Good to know:
 - If every account is reserved, requests fail and the error names the schedule.
 - Actions you start yourself, such as **Force probe**, still reach the account.
 
-See the [reserved-hours contract](https://github.com/Soju06/codex-lb/blob/main/openspec/specs/account-routing/spec.md) and [rationale](https://github.com/Soju06/codex-lb/blob/main/openspec/specs/account-routing/context.md).
+See the [reserved-hours contract](https://github.com/Soju06/codex-lb/blob/main/openspec/specs/account-routing/spec.md#requirement-accounts-can-reserve-daily-hours-for-their-operator) and [rationale](https://github.com/Soju06/codex-lb/blob/main/openspec/specs/account-routing/context.md#reserved-hours).
 
 *Specs: [account-routing](https://github.com/Soju06/codex-lb/tree/main/openspec/specs/account-routing) · [frontend-architecture](https://github.com/Soju06/codex-lb/tree/main/openspec/specs/frontend-architecture) · [usage-refresh-policy](https://github.com/Soju06/codex-lb/tree/main/openspec/specs/usage-refresh-policy)*
 

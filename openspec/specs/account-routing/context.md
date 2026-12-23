@@ -200,3 +200,53 @@ clip both windows to 100% and cause false priority-tier fallback. Operators
 with customized token weights should assess the corrected per-million-token
 unit on rollout. Concurrency caps, explicit upstream blocks, and lease
 settlement remain the admission and ownership controls.
+
+## Reserved hours
+
+An operator who shares their own account can keep it at set times and give it
+to the pool the rest of the day. Someone who works from 08:00 to 20:00 in
+Vienna and wants an untouched 5-hour quota at 08:00 stores:
+
+```json
+{
+  "timezone": "Europe/Vienna",
+  "days": ["mon", "tue", "wed", "thu", "fri"],
+  "reservedFrom": "08:00",
+  "reservedUntil": "20:00",
+  "fiveHourBuffer": true
+}
+```
+
+| Local time | Proxy may use the account | Why |
+|---|---|---|
+| Mon 20:00 - Tue 03:00 | yes | A window opened at 02:59 ends at 07:59 |
+| Tue 03:00 - 08:00 | no | Buffer: a new window would reach into the morning |
+| Tue 08:00 - 20:00 | no | Reserved hours |
+| Fri 20:00 - Mon 03:00 | yes | Saturday and Sunday are not reserved |
+
+**Derived, never persisted as a status.** A job that writes `paused` and
+`active` would race a manual pause, leave the account in the wrong state after
+downtime, and need leader election. Evaluating the schedule against the clock
+avoids all three, and every replica reaches the same answer from the same row.
+
+**The buffer is clock-based, not usage-based.** Using the account for as long
+as the running window still ends in time would need a fresh usage sample at
+every enforcement point, including the bridge reuse check, which must stay an
+in-memory lookup. An operator with a short night can switch the buffer off.
+
+**An unreadable schedule keeps the account reserved.** The API stores only
+valid schedules, so this takes a manual edit or an image without timezone data.
+Using an account the operator wanted protected is the worse mistake. The state
+is logged and visible in the dashboard.
+
+Failure modes:
+
+- When every account is reserved, requests fail as they do when every account
+  is paused, and the error names the schedule.
+- A turn that is streaming when the hours begin finishes; only the next turn
+  moves. If the buffer has just begun and the upstream opens a new window for
+  that turn, the window can reach into the operator's hours by as long as the
+  turn overran.
+- A turn that cannot leave its account (an uploaded file, a client-supplied
+  `previous_response_id`) fails closed until the hours end.
+- The weekly quota is shared: pooled use at night still counts against it.
