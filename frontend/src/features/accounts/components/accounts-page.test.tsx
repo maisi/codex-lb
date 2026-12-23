@@ -85,6 +85,7 @@ function mockAccountsQuery(accounts: AccountSummary[]) {
     limitWarmupMutation: idleMutation(),
     routingPolicyMutation: idleMutation(),
     scheduleMutation: idleMutation(),
+      quotaReserveMutation: idleMutation(),
     updateMutation: idleMutation(),
   } as unknown as ReturnType<typeof useAccounts>);
 }
@@ -244,6 +245,7 @@ describe("AccountsPage", () => {
       limitWarmupMutation: idleMutation(),
       routingPolicyMutation: idleMutation(),
       scheduleMutation: idleMutation(),
+      quotaReserveMutation: idleMutation(),
       updateMutation: idleMutation(),
     } as unknown as ReturnType<typeof useAccounts>);
 
@@ -288,6 +290,7 @@ describe("AccountsPage", () => {
       limitWarmupMutation: idleMutation(),
       routingPolicyMutation: idleMutation(),
       scheduleMutation: idleMutation(),
+      quotaReserveMutation: idleMutation(),
       updateMutation: idleMutation(),
     } as unknown as ReturnType<typeof useAccounts>);
 
@@ -336,6 +339,7 @@ describe("AccountsPage", () => {
       limitWarmupMutation: idleMutation(),
       routingPolicyMutation: idleMutation(),
       scheduleMutation: idleMutation(),
+      quotaReserveMutation: idleMutation(),
       updateMutation: idleMutation(),
     } as unknown as ReturnType<typeof useAccounts>);
 
@@ -395,6 +399,7 @@ describe("AccountsPage", () => {
       limitWarmupMutation: idleMutation(),
       routingPolicyMutation: idleMutation(),
       scheduleMutation: idleMutation(),
+      quotaReserveMutation: idleMutation(),
       updateMutation: idleMutation(),
     } as unknown as ReturnType<typeof useAccounts>);
 
@@ -460,6 +465,7 @@ describe("AccountsPage", () => {
       limitWarmupMutation: idleMutation(),
       routingPolicyMutation: idleMutation(),
       scheduleMutation: idleMutation(),
+      quotaReserveMutation: idleMutation(),
       updateMutation: idleMutation(),
     } as unknown as ReturnType<typeof useAccounts>);
 
@@ -503,6 +509,7 @@ describe("AccountsPage", () => {
       limitWarmupMutation: idleMutation(),
       routingPolicyMutation: idleMutation(),
       scheduleMutation: idleMutation(),
+      quotaReserveMutation: idleMutation(),
       updateMutation: idleMutation(),
     } as unknown as ReturnType<typeof useAccounts>);
 
@@ -537,6 +544,7 @@ describe("AccountsPage", () => {
       limitWarmupMutation: idleMutation(),
       routingPolicyMutation: idleMutation(),
       scheduleMutation: idleMutation(),
+      quotaReserveMutation: idleMutation(),
       updateMutation: idleMutation(),
     } as unknown as ReturnType<typeof useAccounts>);
 

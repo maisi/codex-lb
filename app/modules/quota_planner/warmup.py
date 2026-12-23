@@ -31,6 +31,7 @@ from app.modules.api_keys.service import (
     ApiKeyRequestUsageBudget,
     ApiKeysService,
 )
+from app.modules.proxy.quota_reserve import load_quota_reservations
 from app.modules.request_logs.repository import RequestLogsRepository
 from app.modules.usage.repository import UsageRepository
 from app.modules.usage.updater import UsageUpdater
@@ -544,6 +545,8 @@ class QuotaWarmupService:
             return False, f"account_status_{account.status.value}"
         if planned and account_reservation(account.usage_schedule, time.time()) is not None:
             return False, "account_reserved_by_schedule"
+        if planned and await load_quota_reservations(self._session, [account], now=time.time()):
+            return False, "account_at_quota_reserve"
 
         latest = (await self._usage.latest_by_account()).get(account.id)
         if _sample_blocks_short_window_planning(latest):

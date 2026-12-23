@@ -19,11 +19,13 @@ import {
   setAccountAlias,
   updateAccount,
   updateAccountLimitWarmup,
+  updateAccountQuotaReserve,
   updateAccountRoutingPolicy,
   updateAccountSchedule,
   warmupAccount,
 } from "@/features/accounts/api";
 import type {
+  AccountQuotaReserve,
   AccountRoutingPolicy,
   AccountSchedule,
   AccountUsageResetConsumeResponse,
@@ -243,6 +245,20 @@ export function useAccountMutations() {
     },
   });
 
+  const quotaReserveMutation = useMutation({
+    mutationFn: ({ accountId, reserve }: { accountId: string; reserve: AccountQuotaReserve }) =>
+      updateAccountQuotaReserve(accountId, reserve),
+    // Awaits the account list only, for the same reason as the schedule above.
+    onSuccess: async () => {
+      toast.success(t("accounts.toasts.quotaReserveSaved"));
+      void queryClient.invalidateQueries({ queryKey: ["dashboard", "overview"] });
+      await queryClient.invalidateQueries({ queryKey: ["accounts", "list"] });
+    },
+    onError: (error: Error) => {
+      toast.error(error.message || t("accounts.toasts.quotaReserveUpdateFailed"));
+    },
+  });
+
   const exportAuthMutation = useMutation({
     mutationFn: exportAccountAuth,
     onSuccess: () => {
@@ -297,6 +313,7 @@ export function useAccountMutations() {
     limitWarmupMutation,
     routingPolicyMutation,
     scheduleMutation,
+    quotaReserveMutation,
     updateMutation,
     resetCreditConsumeMutation,
   };

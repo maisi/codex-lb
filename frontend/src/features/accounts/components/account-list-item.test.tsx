@@ -63,6 +63,28 @@ describe("AccountListItem", () => {
     expect(screen.getByText("Normal")).toBeInTheDocument();
   });
 
+  it("marks an account at its quota reserve, unless its schedule already reserves it", () => {
+    const { rerender } = render(
+      <AccountListItem
+        account={createAccountSummary({ quotaReserveReached: true })}
+        selected={false}
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Quota reserve")).toBeInTheDocument();
+    expect(screen.queryByText("Normal")).not.toBeInTheDocument();
+
+    rerender(
+      <AccountListItem
+        account={createAccountSummary({ quotaReserveReached: true, reserved: true })}
+        selected={false}
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Reserved")).toBeInTheDocument();
+    expect(screen.queryByText("Quota reserve")).not.toBeInTheDocument();
+  });
+
   it("omits the 5h row for weekly-only accounts", () => {
     const account = createAccountSummary({
       usage: {

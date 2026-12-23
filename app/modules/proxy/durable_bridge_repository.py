@@ -36,7 +36,7 @@ from app.db.models import (
 )
 from app.db.oracle_dml import oracle_insert_if_absent, oracle_upsert
 from app.db.session import sqlite_writer_section
-from app.modules.accounts.schedule import account_reservation
+from app.modules.accounts.schedule import Reservation, account_reservation
 from app.modules.proxy.account_eligibility import HARD_OWNER_UNAVAILABLE_STATUSES
 from app.modules.proxy.continuity import (
     HTTP_BRIDGE_ACCOUNT_NEUTRAL_REPLAY_KEY_PREFIX,
@@ -50,6 +50,7 @@ from app.modules.proxy.durable_bridge_transcript_codec import (
     decode_durable_bridge_transcript_chunk,
     encode_durable_bridge_transcript_chunk,
 )
+from app.modules.proxy.quota_reserve import load_quota_reservations, quota_reserve_unchanged
 
 _ANONYMOUS_API_KEY_SCOPE = "__anonymous__"
 REQUIRED_DURABLE_BRIDGE_TABLES = (
@@ -120,6 +121,10 @@ class DurableBridgeAliasRegistrationReceipt:
     previous_alias_owner_epoch: int | None
     previous_alias_account_id: str | None
     previous_latest_turn_state: str | None
+
+
+def _outlasts(hold: Reservation | None, deadline_epoch: int) -> bool:
+    return hold is not None and (hold.until is None or hold.until >= deadline_epoch)
 
 
 def durable_bridge_api_key_scope(api_key_id: str | None) -> str:
@@ -3677,8 +3682,8 @@ class DurableBridgeRepository:
         this owner come back before the request that is waiting on it gives up?
         ``reset_at`` is the answer for a rate or quota limit; ``paused``,
         ``reauth_required`` and ``deactivated`` carry no horizon at all, so the
-        answer for them is always no. An owner reserved by its schedule keeps a
-        routable status; the end of its reserved hours is its horizon.
+        answer for them is always no. An owner held back by its schedule or its
+        quota reserve keeps a routable status; the end of that hold is its horizon.
 
         Mirrors ``StickySessionsRepository.abandon_legacy_session_header_owner_if_unavailable``,
         including why the account row is locked first: PostgreSQL evaluates the
@@ -3695,29 +3700,31 @@ class DurableBridgeRepository:
         """
         if not session_id or not expected_account_id:
             return False
-        owner_status_lock = (
-            select(Account.status, Account.reset_at, Account.usage_schedule)
+        owner_lock = (
+            select(Account)
             .where(Account.id == expected_account_id)
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
         unavailable = and_(
             Account.status.in_(HARD_OWNER_UNAVAILABLE_STATUSES),
             or_(Account.reset_at.is_(None), Account.reset_at >= recovery_deadline_epoch),
         )
         async with sqlite_writer_section():
-            locked = (await self._session.execute(owner_status_lock)).one_or_none()
-            if locked is None:
+            owner = (await self._session.execute(owner_lock)).scalar_one_or_none()
+            if owner is None:
                 await self._session.commit()
                 return False
-            owner_status, owner_reset_at, usage_schedule = locked
-            reservation = account_reservation(usage_schedule, now)
-            if reservation is not None and (reservation.until is None or reservation.until >= recovery_deadline_epoch):
-                unavailable = Account.usage_schedule == usage_schedule
-            elif owner_status not in HARD_OWNER_UNAVAILABLE_STATUSES or (
+            quota_holds = await load_quota_reservations(self._session, [owner], now=now)
+            if _outlasts(account_reservation(owner.usage_schedule, now), recovery_deadline_epoch):
+                unavailable = Account.usage_schedule == owner.usage_schedule
+            elif _outlasts(quota_holds.get(owner.id), recovery_deadline_epoch):
+                unavailable = quota_reserve_unchanged(owner)
+            elif owner.status not in HARD_OWNER_UNAVAILABLE_STATUSES or (
                 # The owner is expected back inside the window the caller is
                 # willing to wait, so waiting keeps the upstream prompt cache
                 # instead of forcing a full resend onto another account.
-                owner_reset_at is not None and owner_reset_at < recovery_deadline_epoch
+                owner.reset_at is not None and owner.reset_at < recovery_deadline_epoch
             ):
                 await self._session.commit()
                 return False

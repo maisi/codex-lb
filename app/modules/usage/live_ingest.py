@@ -10,7 +10,7 @@ from app.core import usage as usage_core
 from app.core.usage.live_hub import register_live_usage_publisher
 from app.core.usage.live_snapshots import LiveRateLimitSnapshot, LiveUsageWindow
 from app.db.session import get_background_session
-from app.modules.proxy.account_cache import get_account_selection_cache
+from app.modules.proxy.account_cache import get_account_selection_cache, refresh_account_quota_reserve
 from app.modules.proxy.rate_limit_cache import get_rate_limit_headers_cache
 from app.modules.usage.repository import UsageRepository, UsageWindowWrite
 
@@ -249,6 +249,8 @@ class LiveUsageIngestor:
             return
         self._last_write[account_id] = (_fingerprint(snapshot), time.monotonic())
         await self._invalidate_caches_throttled()
+        # Not throttled: a reserve that was just reached has to stop the next request.
+        await refresh_account_quota_reserve(account_id)
 
     async def _invalidate_caches_throttled(self) -> None:
         # Invalidations are throttled, but every write must still be covered:

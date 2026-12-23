@@ -18,6 +18,7 @@ from app.modules.accounts.schemas import (
     AccountAdditionalQuota,
     AccountAuthStatus,
     AccountLimitWarmupStatus,
+    AccountQuotaReserve,
     AccountRequestUsage,
     AccountScheduleSettings,
     AccountSummary,
@@ -27,6 +28,7 @@ from app.modules.accounts.schemas import (
     UsageTrendPoint,
 )
 from app.modules.accounts.token_vending import vend_authority_for_account
+from app.modules.proxy.quota_reserve import has_quota_reserve, quota_reservation
 from app.modules.rate_limit_reset_credits.store import (
     RateLimitResetCreditsSnapshot,
     RateLimitResetCreditsStore,
@@ -262,6 +264,13 @@ def _account_to_summary(
         window_minutes_primary = None
 
     reservation = account_reservation(account.usage_schedule, now_epoch)
+    quota_hold = quota_reservation(
+        account,
+        primary_entry=primary_usage,
+        secondary_entry=secondary_usage,
+        monthly_entry=monthly_usage,
+        now=now_epoch,
+    )
 
     return AccountSummary(
         account_id=account.id,
@@ -278,6 +287,16 @@ def _account_to_summary(
         schedule=_account_schedule_settings(account.usage_schedule),
         reserved=reservation is not None,
         reserved_until=from_epoch_seconds(reservation.until) if reservation and reservation.until else None,
+        quota_reserve=(
+            AccountQuotaReserve(
+                primary_percent=account.quota_reserve_primary_percent,
+                secondary_percent=account.quota_reserve_secondary_percent,
+            )
+            if has_quota_reserve(account)
+            else None
+        ),
+        quota_reserve_reached=quota_hold is not None,
+        quota_reserved_until=from_epoch_seconds(quota_hold.until) if quota_hold and quota_hold.until else None,
         security_work_authorized=bool(account.security_work_authorized),
         remote=vend_authority_for_account(account, config_settings.get_settings()) is not None,
         usage=AccountUsage(

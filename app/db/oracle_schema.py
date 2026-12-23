@@ -41,12 +41,15 @@ def oracle_head_contract() -> OracleSnapshot:
     """Evolve read-only catalog expectations; migrations still own their frozen DDL."""
     baseline = load_oracle_baseline()
     added = {
-        "accounts": OracleColumn(name="usage_schedule", type_sql="VARCHAR2(2049 BYTE)", nullable=True),
-        "request_logs": OracleColumn(name="processing_node", type_sql="VARCHAR2(64 BYTE)", nullable=True),
+        "accounts": (
+            OracleColumn(name="usage_schedule", type_sql="VARCHAR2(2049 BYTE)", nullable=True),
+            OracleColumn(name="quota_reserve_primary_percent", type_sql="INTEGER", nullable=True),
+            OracleColumn(name="quota_reserve_secondary_percent", type_sql="INTEGER", nullable=True),
+        ),
+        "request_logs": (OracleColumn(name="processing_node", type_sql="VARCHAR2(64 BYTE)", nullable=True),),
     }
     tables = tuple(
-        table.model_copy(update={"columns": (*table.columns, added[table.name])}) if table.name in added else table
-        for table in baseline.tables
+        table.model_copy(update={"columns": (*table.columns, *added.get(table.name, ()))}) for table in baseline.tables
     )
     return baseline.model_copy(update={"tables": tables})
 

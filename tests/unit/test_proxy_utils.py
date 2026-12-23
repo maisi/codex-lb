@@ -13479,9 +13479,14 @@ def test_full_resend_without_goal_marker_cannot_abandon_legacy_owner():
 async def test_unavailable_owner_tombstone_locks_account_status_before_retirement() -> None:
     from sqlalchemy.dialects import postgresql
 
-    owner = SimpleNamespace(status=AccountStatus.ACTIVE, usage_schedule=None)
+    owner = SimpleNamespace(
+        status=AccountStatus.ACTIVE,
+        usage_schedule=None,
+        quota_reserve_primary_percent=None,
+        quota_reserve_secondary_percent=None,
+    )
     fake_session = SimpleNamespace(
-        execute=AsyncMock(return_value=SimpleNamespace(one_or_none=lambda: owner)),
+        execute=AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: owner)),
         commit=AsyncMock(),
     )
     repo = StickySessionsRepository(cast(Any, fake_session))

@@ -9,10 +9,12 @@ import { cn } from "@/lib/utils";
 import { usePrivacyStore } from "@/hooks/use-privacy";
 import { AccountActions } from "@/features/accounts/components/account-actions";
 import { AccountProxyBinding } from "@/features/accounts/components/account-proxy-binding";
+import { AccountQuotaReserve } from "@/features/accounts/components/account-quota-reserve";
 import { AccountSchedule } from "@/features/accounts/components/account-schedule";
 import { AccountTokenInfo } from "@/features/accounts/components/account-token-info";
 import { AccountUsagePanel } from "@/features/accounts/components/account-usage-panel";
 import type {
+  AccountQuotaReserve as AccountQuotaReserveSettings,
   AccountRoutingPolicy,
   AccountSchedule as AccountScheduleSettings,
   AccountSummary,
@@ -49,6 +51,7 @@ export type AccountDetailProps = {
     routingPolicy: AccountRoutingPolicy,
   ) => void;
   onScheduleSave: (accountId: string, schedule: AccountScheduleSettings | null) => Promise<unknown>;
+  onQuotaReserveSave: (accountId: string, reserve: AccountQuotaReserveSettings) => Promise<unknown>;
   onSecurityWorkAuthorizedChange: (accountId: string, enabled: boolean) => void;
   upstreamProxyAdmin?: UpstreamProxyAdmin | null;
   onProxyBindingSave?: (accountId: string, payload: AccountProxyBindingRequest) => Promise<unknown>;
@@ -77,6 +80,7 @@ export function AccountDetail({
   onLimitWarmupChange,
   onRoutingPolicyChange,
   onScheduleSave,
+  onQuotaReserveSave,
   onSecurityWorkAuthorizedChange,
   upstreamProxyAdmin = null,
   onProxyBindingSave,
@@ -174,6 +178,13 @@ export function AccountDetail({
         busy={busy}
         readOnly={readOnly}
         onSave={onScheduleSave}
+      />
+      <AccountQuotaReserve
+        key={`quota-reserve-${account.accountId}`}
+        account={account}
+        busy={busy}
+        readOnly={readOnly}
+        onSave={onQuotaReserveSave}
       />
       <AccountUsagePanel
         account={account}

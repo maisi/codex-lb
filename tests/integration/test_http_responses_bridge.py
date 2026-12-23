@@ -66,7 +66,7 @@ from app.modules.proxy.load_balancer import (
     CatalogOmissionQuotaAdmission,
 )
 from app.modules.proxy.sticky_repository import StickySessionsRepository
-from app.modules.usage.repository import AdditionalUsageRepository
+from app.modules.usage.repository import AdditionalUsageRepository, UsageRepository
 from tests.native_websocket import failing_native_upstream
 
 pytestmark = pytest.mark.integration
@@ -9022,7 +9022,7 @@ async def test_v1_responses_http_bridge_resumes_a_thread_whose_owner_was_retired
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("unavailable_because", ["paused", "reserved"])
+@pytest.mark.parametrize("unavailable_because", ["paused", "reserved", "quota_reserve"])
 async def test_v1_responses_http_bridge_rebinds_immediately_when_the_owner_cannot_return(
     async_client,
     app_instance,
@@ -9123,14 +9123,23 @@ async def test_v1_responses_http_bridge_rebinds_immediately_when_the_owner_canno
     async with service._http_bridge_lock:
         service._http_bridge_sessions.clear()
 
-    # The owner is paused or its reserved hours begin. No grace elapses and no
-    # sweep runs.
+    # The owner is paused, its reserved hours begin, or its quota reserve is
+    # reached. No grace elapses and no sweep runs.
     if unavailable_because == "paused":
         async with SessionLocal() as session:
             await session.execute(
                 update(Account).where(Account.id == owner_account.id).values(status=AccountStatus.PAUSED)
             )
             await session.commit()
+    elif unavailable_because == "quota_reserve":
+        async with SessionLocal() as session:
+            await UsageRepository(session).add_entry(
+                owner_account.id, 90.0, window="secondary", reset_at=int(time.time()) + 72 * 3600, window_minutes=10080
+            )
+        saved = await async_client.put(
+            f"/api/accounts/{owner_account.id}/quota-reserve", json={"primaryPercent": None, "secondaryPercent": 20}
+        )
+        assert saved.status_code == 200
     else:
         schedule = {
             "timezone": "UTC",

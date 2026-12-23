@@ -101,6 +101,32 @@ Good to know:
 
 See the [reserved-hours contract](https://github.com/Soju06/codex-lb/blob/main/openspec/specs/account-routing/spec.md#requirement-accounts-can-reserve-daily-hours-for-their-operator) and [rationale](https://github.com/Soju06/codex-lb/blob/main/openspec/specs/account-routing/context.md#reserved-hours).
 
+### Quota reserve
+
+A quota reserve keeps part of an account's quota for yourself. Set it per account under **Accounts → select an account → Quota reserve**: one percentage for the 5-hour window and one for the weekly window. An empty field means no reserve. Accounts without a reserve behave as before.
+
+Once only that share is left, the account gets no new pooled requests until the window resets. With a reserve of `20`, that is the moment 80% is used.
+
+Unlike the sticky thresholds and the `preserve` policy, the reserve is a hard limit. The proxy does not fall back to the account when every other account is worse or gone, and open Codex sessions move to another account with their next turn. A response that is already streaming still finishes. The account's status stays **Active**; the list shows a **Quota reserve** marker next to it.
+
+| Reserve 5h / weekly | Used 5h / weekly | Pool uses the account |
+|---|---|---|
+| 20 / 20 | 79% / 50% | yes |
+| 20 / 20 | 80% / 50% | again after the 5-hour reset |
+| 20 / 20 | 10% / 85% | again after the weekly reset |
+
+Good to know:
+
+- The proxy knows what upstream last reported, with each turn and at least about once a minute. Responses that are running when the reserve is reached still use quota, so the account can end slightly below it. Add a few percent if you need a strict minimum.
+- What you use yourself counts against the same windows.
+- On plans with only a monthly quota, the card offers one monthly value.
+- The reserve blocks the account for every model, including models with their own quota. Purchased credits do not lift it.
+- A request tied to the account, for example through an uploaded file or a `previous_response_id`, fails until the reset, as it does for a paused account.
+- If reserves leave no account, requests fail with `usage_limit_reached` (HTTP 429) and the time the first account returns.
+- Automatic warm-ups skip the account. Actions you start yourself, such as **Force probe**, still reach it.
+
+See the [quota-reserve contract](https://github.com/Soju06/codex-lb/blob/main/openspec/specs/account-routing/spec.md) and [rationale](https://github.com/Soju06/codex-lb/blob/main/openspec/specs/account-routing/context.md).
+
 *Specs: [account-routing](https://github.com/Soju06/codex-lb/tree/main/openspec/specs/account-routing) · [frontend-architecture](https://github.com/Soju06/codex-lb/tree/main/openspec/specs/frontend-architecture) · [usage-refresh-policy](https://github.com/Soju06/codex-lb/tree/main/openspec/specs/usage-refresh-policy)*
 
 ## HTTP to WebSocket promotion

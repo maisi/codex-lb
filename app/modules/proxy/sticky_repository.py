@@ -16,6 +16,7 @@ from app.db.models import Account, AccountStatus, StickySession, StickySessionKi
 from app.db.oracle_dml import oracle_insert_if_absent, oracle_upsert
 from app.db.session import sqlite_writer_section
 from app.modules.accounts.schedule import account_reservation
+from app.modules.proxy.quota_reserve import load_quota_reservations, quota_reserve_unchanged
 from app.modules.sticky_sessions.schemas import StickySessionSortBy, StickySessionSortDir
 
 # Each (key, kind) pair in delete_entries contributes 2 bind parameters to
@@ -452,10 +453,13 @@ class StickySessionsRepository:
         # the status owner makes recovery and retirement serialize; the sticky
         # owner predicate below independently keeps concurrent rebinds safe.
         owner_lock = (
-            select(Account.status, Account.usage_schedule).where(Account.id == expected_account_id).with_for_update()
+            select(Account)
+            .where(Account.id == expected_account_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         async with sqlite_writer_section():
-            owner = (await self._session.execute(owner_lock)).one_or_none()
+            owner = (await self._session.execute(owner_lock)).scalar_one_or_none()
             # Retain the observed reason inside the UPDATE as a second,
             # database-level invariant. The lock is the concurrency guarantee;
             # this predicate prevents future refactors from turning a prior
@@ -464,6 +468,8 @@ class StickySessionsRepository:
                 unavailable = Account.status.in_(unavailable_statuses)
             elif owner is not None and account_reservation(owner.usage_schedule, now) is not None:
                 unavailable = Account.usage_schedule == owner.usage_schedule
+            elif owner is not None and await load_quota_reservations(self._session, [owner], now=now):
+                unavailable = quota_reserve_unchanged(owner)
             else:
                 await self._session.commit()
                 return False

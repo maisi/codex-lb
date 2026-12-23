@@ -100,6 +100,10 @@ describe("useAccounts", () => {
     await result.current.scheduleMutation.mutateAsync({ accountId: firstAccountId as string, schedule: null });
     await waitFor(() => expect(result.current.accountsQuery.data?.[0]?.schedule).toBeNull());
 
+    const reserve = { primaryPercent: 20, secondaryPercent: 15 };
+    await result.current.quotaReserveMutation.mutateAsync({ accountId: firstAccountId as string, reserve });
+    await waitFor(() => expect(result.current.accountsQuery.data?.[0]?.quotaReserve).toEqual(reserve));
+
     const imported = await result.current.importMutation.mutateAsync(
       new File(["{}"], "auth.json", { type: "application/json" }),
     );

@@ -1,4 +1,4 @@
-import { CalendarClock, Flame, Shield, ShieldCheck } from "lucide-react";
+import { CalendarClock, Flame, Gauge, Shield, ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { Badge } from "@/components/ui/badge";
@@ -81,8 +81,10 @@ export function AccountListItem({
     !monthlyOnly && hasSecondaryWindow && (quotaDisplay !== "5h" || !hasPrimaryWindow);
   const visibleQuotaRows = Number(showPrimaryRow) + Number(showSecondaryRow) + Number(showMonthlyRow);
   const reserved = account.reserved === true;
+  const quotaReserveReached = !reserved && account.quotaReserveReached === true;
   // The policy ranks an account the proxy may pick; a reserved one is not picked.
-  const showRoutingPolicy = status !== "reauth" && status !== "deactivated" && !reserved;
+  const showRoutingPolicy =
+    status !== "reauth" && status !== "deactivated" && !reserved && !quotaReserveReached;
   const warmupLabel = account.limitWarmupEnabled ? t("accounts.listItem.warmupOn") : t("accounts.listItem.warmupOff");
   const warmupMeta = account.limitWarmup
     ? `${formatSlug(account.limitWarmup.status)} | ${formatSlug(account.limitWarmup.model)} | ${formatDateTimeInline(account.limitWarmup.completedAt ?? account.limitWarmup.attemptedAt, dateDisplayFormat)}`
@@ -141,6 +143,16 @@ export function AccountListItem({
           >
             <CalendarClock className="h-3 w-3" aria-hidden="true" />
             {t("accounts.listItem.reserved")}
+          </Badge>
+        ) : null}
+        {quotaReserveReached ? (
+          <Badge
+            variant="outline"
+            className="shrink-0 gap-1 border-violet-300 bg-violet-50 px-1.5 text-[11px] text-violet-700 dark:border-violet-500/30 dark:bg-violet-500/10 dark:text-violet-300"
+            title={t("accounts.listItem.quotaReserveHint")}
+          >
+            <Gauge className="h-3 w-3" aria-hidden="true" />
+            {t("accounts.listItem.quotaReserve")}
           </Badge>
         ) : null}
         <StatusBadge status={status} title={statusEligibilityHint} />

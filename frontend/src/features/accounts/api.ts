@@ -10,6 +10,8 @@ import {
   AccountLimitWarmupUpdateResponseSchema,
   AccountUpdateRequestSchema,
   AccountsResponseSchema,
+  AccountQuotaReserveSchema,
+  AccountQuotaReserveUpdateResponseSchema,
   AccountRoutingPolicyUpdateRequestSchema,
   AccountRoutingPolicyUpdateResponseSchema,
   AccountScheduleUpdateRequestSchema,
@@ -33,6 +35,7 @@ import {
   RuntimeConnectAddressResponseSchema,
 } from "@/features/accounts/schemas";
 import type {
+  AccountQuotaReserve,
   AccountRoutingPolicy,
   AccountSchedule,
   AccountUsageResetConsumeRequest,
@@ -111,6 +114,15 @@ export function updateAccountSchedule(accountId: string, schedule: AccountSchedu
   return put(
     `${ACCOUNTS_BASE_PATH}/${encodeURIComponent(accountId)}/schedule`,
     AccountScheduleUpdateResponseSchema,
+    { body: payload },
+  );
+}
+
+export function updateAccountQuotaReserve(accountId: string, reserve: AccountQuotaReserve) {
+  const payload = AccountQuotaReserveSchema.parse(reserve);
+  return put(
+    `${ACCOUNTS_BASE_PATH}/${encodeURIComponent(accountId)}/quota-reserve`,
+    AccountQuotaReserveUpdateResponseSchema,
     { body: payload },
   );
 }

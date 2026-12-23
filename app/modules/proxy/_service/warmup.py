@@ -33,6 +33,7 @@ from app.modules.accounts.schedule import account_reservation
 from app.modules.api_keys.service import ApiKeyData, ApiKeyUsageReservationData
 from app.modules.proxy._service.support import _call_with_supported_optional_kwargs, _request_log_client_fields
 from app.modules.proxy.helpers import _header_account_id, _normalize_error_code, _parse_openai_error
+from app.modules.proxy.quota_reserve import quota_reservations
 from app.modules.proxy.request_policy import (
     apply_prohibit_fast_mode,
     normalize_upstream_model_alias,
@@ -235,11 +236,18 @@ class _WarmupMixin:
         async with proxy._repo_factory() as repos:
             all_accounts = await repos.accounts.list_accounts()
             latest_usage = await repos.usage.latest_by_account(window="primary")
+            quota_holds = quota_reservations(
+                all_accounts,
+                latest_primary=latest_usage,
+                latest_secondary=await repos.usage.latest_by_account(window="secondary"),
+                latest_monthly=await repos.usage.latest_by_account(window="monthly"),
+                now=now,
+            )
             target_accounts = self._resolve_warmup_target_accounts(
                 [
                     _snapshot_warmup_account(account)
                     for account in all_accounts
-                    if account_reservation(account.usage_schedule, now) is None
+                    if account_reservation(account.usage_schedule, now) is None and account.id not in quota_holds
                 ],
                 api_key=api_key,
             )

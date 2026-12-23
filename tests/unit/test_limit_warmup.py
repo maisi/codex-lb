@@ -722,6 +722,34 @@ async def test_reset_sends_no_warmup_while_the_account_is_reserved() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("weekly_reserve", "warmups"), [(20, 0), (19, 1)])
+async def test_five_hour_reset_sends_no_warmup_while_the_weekly_reserve_is_reached(
+    weekly_reserve: int, warmups: int
+) -> None:
+    sender = FakeSender()
+    service = LimitWarmupService(FakeWarmupRepo(), FakeRequestLogsRepo(), sender=sender)
+    account = _account()
+    account.quota_reserve_secondary_percent = weekly_reserve
+    weekly = _usage(
+        account.id,
+        used_percent=80,
+        reset_at=int(utcnow().replace(tzinfo=timezone.utc).timestamp()) + 86_400,
+        window="secondary",
+    )
+
+    await service.run_after_usage_refresh(
+        accounts=[account],
+        settings=_settings(),
+        before_primary={account.id: _usage(account.id, used_percent=100, reset_at=1000)},
+        before_secondary={account.id: weekly},
+        after_primary={account.id: _usage(account.id, used_percent=0, reset_at=2000)},
+        after_secondary={account.id: weekly},
+    )
+
+    assert len(sender.calls) == warmups
+
+
+@pytest.mark.asyncio
 async def test_reset_warms_after_pre_reset_99_percent_usage() -> None:
     repo = FakeWarmupRepo()
     logs = FakeRequestLogsRepo()

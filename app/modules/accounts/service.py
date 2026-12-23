@@ -71,6 +71,7 @@ from app.modules.proxy.account_cache import (
     get_account_selection_cache,
     mark_account_routing_unavailable,
     propagate_account_routing_change,
+    refresh_account_quota_reserve,
     set_account_routing_schedule,
 )
 from app.modules.rate_limit_reset_credits.store import get_rate_limit_reset_credits_store
@@ -664,6 +665,23 @@ class AccountsService:
         if result:
             set_account_routing_schedule(account_id, usage_schedule)
             get_account_selection_cache().invalidate()
+            await propagate_account_routing_change()
+        return result
+
+    async def set_quota_reserve(
+        self,
+        account_id: str,
+        *,
+        primary_percent: int | None,
+        secondary_percent: int | None,
+    ) -> bool:
+        result = await self._repo.update_quota_reserve(
+            account_id,
+            primary_percent=primary_percent,
+            secondary_percent=secondary_percent,
+        )
+        if result:
+            await refresh_account_quota_reserve(account_id, configured=True)
             await propagate_account_routing_change()
         return result
 

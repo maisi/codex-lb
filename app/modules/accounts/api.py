@@ -43,6 +43,8 @@ from app.modules.accounts.schemas import (
     AccountPauseResponse,
     AccountProbeRequest,
     AccountProbeResponse,
+    AccountQuotaReserve,
+    AccountQuotaReserveUpdateResponse,
     AccountReactivateResponse,
     AccountRoutingPolicyUpdateRequest,
     AccountRoutingPolicyUpdateResponse,
@@ -472,6 +474,23 @@ async def update_account_schedule(
     if not success:
         raise DashboardNotFoundError("Account not found", code="account_not_found")
     return AccountScheduleUpdateResponse(account_id=account_id, schedule=payload.schedule)
+
+
+@router.put("/{account_id}/quota-reserve", response_model=AccountQuotaReserveUpdateResponse)
+async def update_account_quota_reserve(
+    account_id: str,
+    payload: AccountQuotaReserve,
+    _write_access=Depends(require_dashboard_permission(Permission.ACCOUNTS_WRITE)),
+    context: AccountsContext = Depends(get_accounts_context),
+) -> AccountQuotaReserveUpdateResponse:
+    success = await context.service.set_quota_reserve(
+        account_id,
+        primary_percent=payload.primary_percent,
+        secondary_percent=payload.secondary_percent,
+    )
+    if not success:
+        raise DashboardNotFoundError("Account not found", code="account_not_found")
+    return AccountQuotaReserveUpdateResponse(account_id=account_id, quota_reserve=payload)
 
 
 @router.delete("/{account_id}", response_model=AccountDeleteResponse)

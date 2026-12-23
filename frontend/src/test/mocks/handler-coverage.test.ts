@@ -44,6 +44,7 @@ const EXPECTED_ENDPOINTS = [
 	"POST /api/accounts/:accountId/warmup",
 	"PUT /api/accounts/:accountId/alias",
 	"PUT /api/accounts/:accountId/limit-warmup",
+	"PUT /api/accounts/:accountId/quota-reserve",
 	"PUT /api/accounts/:accountId/routing-policy",
 	"PUT /api/accounts/:accountId/schedule",
 	"GET /api/accounts/:accountId/trends",

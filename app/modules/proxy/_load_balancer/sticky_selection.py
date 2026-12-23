@@ -28,6 +28,7 @@ from app.core.utils.time import utcnow
 from app.db.models import Account, AccountStatus, AdditionalUsageHistory, StickySessionKind, UsageHistory
 from app.db.snapshot import clone_row
 from app.modules.accounts.repository import AccountsRepository
+from app.modules.accounts.schedule import Reservation
 from app.modules.proxy import routing_trace
 from app.modules.proxy._load_balancer.overload_backoff import (
     filter_overload_backoff_candidates,
@@ -91,6 +92,7 @@ class SelectionInputsProtocol(Protocol):
     error_code: str | None
     ignore_standard_quota_account_ids: frozenset[str]
     routing_policy_override: str | None
+    quota_reservations: dict[str, Reservation]
 
     @property
     def effective_continuity_owner_candidates(self) -> list[Account]: ...
@@ -153,6 +155,7 @@ def prepare_selection_states(
         now=owner._clock.time(),
         routing_policy_override=selection_inputs.routing_policy_override,
         ignore_standard_quota_account_ids=selection_inputs.ignore_standard_quota_account_ids,
+        quota_reservations=selection_inputs.quota_reservations,
         encryptor=owner._encryptor,
         routing_tunables=routing_tunables,
         # C2-3 resilience toggles: an explicit value (opportunistic admission)

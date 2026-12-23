@@ -54,6 +54,7 @@ export function AccountsPage() {
     deleteMutation,
     routingPolicyMutation,
     scheduleMutation,
+    quotaReserveMutation,
     exportAuthMutation,
   } = useAccounts();
   const { settingsQuery } = useSettings();
@@ -133,6 +134,7 @@ export function AccountsPage() {
     deleteMutation.isPending ||
     routingPolicyMutation.isPending ||
     scheduleMutation.isPending ||
+    quotaReserveMutation.isPending ||
     exportAuthMutation.isPending ||
     updateMutation.isPending ||
     accountBindingMutation.isPending ||
@@ -150,6 +152,7 @@ export function AccountsPage() {
     getErrorMessageOrNull(deleteMutation.error) ||
     getErrorMessageOrNull(routingPolicyMutation.error) ||
     getErrorMessageOrNull(scheduleMutation.error) ||
+    getErrorMessageOrNull(quotaReserveMutation.error) ||
     getErrorMessageOrNull(exportAuthMutation.error) ||
     getErrorMessageOrNull(updateMutation.error) ||
     getErrorMessageOrNull(settingsQuery.error) ||
@@ -245,6 +248,7 @@ export function AccountsPage() {
               })
             }
             onScheduleSave={(accountId, schedule) => scheduleMutation.mutateAsync({ accountId, schedule })}
+            onQuotaReserveSave={(accountId, reserve) => quotaReserveMutation.mutateAsync({ accountId, reserve })}
             onSecurityWorkAuthorizedChange={(accountId, enabled) =>
               void updateMutation.mutateAsync({
                 accountId,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Body, Depends, Query, Request
@@ -19,6 +20,7 @@ from app.dependencies import QuotaPlannerContext, get_quota_planner_context
 from app.modules.accounts.repository import AccountsRepository
 from app.modules.proxy.account_cache import get_account_selection_cache
 from app.modules.proxy.load_balancer import _build_states, effective_routing_tunables
+from app.modules.proxy.quota_reserve import quota_reservations
 from app.modules.quota_planner.logic import PlannerSettings, build_demand_forecast, simulate_pool
 from app.modules.quota_planner.schemas import (
     QuotaPlannerDecisionResponse,
@@ -241,6 +243,13 @@ async def get_quota_planner_forecast(
         latest_primary=latest_primary,
         latest_secondary=latest_secondary,
         latest_monthly=latest_monthly,
+        quota_reservations=quota_reservations(
+            accounts,
+            latest_primary=latest_primary,
+            latest_secondary=latest_secondary,
+            latest_monthly=latest_monthly,
+            now=time.time(),
+        ),
         runtime={},
         routing_tunables=effective_routing_tunables(dashboard_settings),
         soft_drain_enabled=resolve_resilience_toggles(dashboard_settings).soft_drain_enabled,

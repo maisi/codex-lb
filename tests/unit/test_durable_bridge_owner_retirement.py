@@ -24,6 +24,7 @@ from app.modules.proxy.account_eligibility import HARD_OWNER_UNAVAILABLE_STATUSE
 from app.modules.proxy.durable_bridge_coordinator import DurableBridgeSessionCoordinator
 from app.modules.proxy.durable_bridge_repository import DurableBridgeRepository
 from app.modules.proxy.sticky_repository import StickySessionsRepository
+from app.modules.usage.repository import UsageRepository
 
 pytestmark = pytest.mark.unit
 
@@ -659,21 +660,28 @@ async def test_request_path_treats_the_end_of_reserved_hours_as_the_horizon(
 
 
 @pytest.mark.parametrize("continuity", ["durable_bridge", "session_header"])
-@pytest.mark.parametrize("schedule_removed", [False, True])
-async def test_retirement_requires_the_schedule_that_was_evaluated(
+@pytest.mark.parametrize("hold", ["schedule", "quota_reserve"])
+@pytest.mark.parametrize("hold_removed", [False, True])
+async def test_retirement_requires_the_hold_that_was_evaluated(
     async_session_factory: Callable[[], AsyncSession],
     coordinator: DurableBridgeSessionCoordinator,
     monkeypatch: pytest.MonkeyPatch,
     continuity: str,
-    schedule_removed: bool,
+    hold: str,
+    hold_removed: bool,
 ) -> None:
-    """Removing the schedule between the evaluation and the write must win."""
-    await _add_account(
-        async_session_factory,
-        "acc-reserved",
-        AccountStatus.ACTIVE,
-        usage_schedule=_reserved_for(timedelta(hours=8)),
-    )
+    """Removing the schedule or reserve between the evaluation and the write must win."""
+    if hold == "schedule":
+        held = {"usage_schedule": _reserved_for(timedelta(hours=8))}
+    else:
+        held = {"quota_reserve_secondary_percent": 20}
+    await _add_account(async_session_factory, "acc-reserved", AccountStatus.ACTIVE)
+    async with async_session_factory() as session:
+        await session.execute(update(Account).values(**held))
+        await UsageRepository(session).add_entry(
+            "acc-reserved", 80.0, window="secondary", reset_at=_epoch_in(8 * 3600), window_minutes=10_080
+        )
+        await session.commit()
     session_id = await _claim(coordinator, account_id="acc-reserved")
 
     async with async_session_factory() as session:
@@ -681,17 +689,20 @@ async def test_retirement_requires_the_schedule_that_was_evaluated(
         await sticky.upsert("raw-session", "acc-reserved", kind=StickySessionKind.CODEX_SESSION)
 
         execute = session.execute
-        statements = 0
+        statements: list[Any] = []
 
-        async def execute_then_remove_schedule(*args: Any, **kwargs: Any) -> Any:
-            nonlocal statements
+        async def execute_then_remove_hold(*args: Any, **kwargs: Any) -> Any:
             result = await execute(*args, **kwargs)
-            statements += 1
-            if schedule_removed and statements == 1:
-                await execute(update(Account).values(usage_schedule=None))
+            statements.append(args[0])
+            if hold_removed and len(statements) == 1:
+                # Another session wrote this, so the loaded account must not see it.
+                await execute(
+                    update(Account).values(dict.fromkeys(held)),
+                    execution_options={"synchronize_session": False},
+                )
             return result
 
-        monkeypatch.setattr(session, "execute", execute_then_remove_schedule)
+        monkeypatch.setattr(session, "execute", execute_then_remove_hold)
         if continuity == "durable_bridge":
             retired = await DurableBridgeRepository(session).retire_continuity_owner_if_unavailable(
                 session_id,
@@ -708,8 +719,55 @@ async def test_retirement_requires_the_schedule_that_was_evaluated(
             )
 
     # Both the evaluation and the conditional write ran.
-    assert statements == 2
-    assert retired is not schedule_removed
+    assert len(statements) >= 2
+    assert statements[-1].is_update
+    assert retired is not hold_removed
+
+
+@pytest.mark.parametrize(
+    ("used_percent", "resets_in", "retired"),
+    [
+        (80.0, timedelta(hours=8), True),
+        (79.0, timedelta(hours=8), False),
+        # Back before the request gives up, so waiting keeps the prompt cache.
+        (80.0, timedelta(minutes=30), False),
+    ],
+)
+async def test_request_path_treats_the_reset_of_a_reached_quota_reserve_as_the_horizon(
+    async_session_factory: Callable[[], AsyncSession],
+    coordinator: DurableBridgeSessionCoordinator,
+    used_percent: float,
+    resets_in: timedelta,
+    retired: bool,
+) -> None:
+    await _add_account(async_session_factory, "acc-quota", AccountStatus.ACTIVE)
+    async with async_session_factory() as session:
+        await session.execute(
+            update(Account).where(Account.id == "acc-quota").values(quota_reserve_secondary_percent=20)
+        )
+        await UsageRepository(session).add_entry(
+            "acc-quota",
+            used_percent,
+            window="secondary",
+            reset_at=_epoch_in(resets_in.total_seconds()),
+            window_minutes=10_080,
+        )
+        await session.commit()
+    session_id = await _claim(coordinator, account_id="acc-quota")
+
+    assert (
+        await _retire_now(
+            async_session_factory,
+            session_id=session_id,
+            account_id="acc-quota",
+            deadline_epoch=_epoch_in(7200),
+        )
+        is retired
+    )
+
+    lookup = await _lookup(coordinator)
+    assert lookup is not None
+    assert lookup.continuity_abandoned is retired
 
 
 async def test_scheduled_sweep_keeps_an_owner_that_is_only_reserved(

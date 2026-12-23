@@ -48,7 +48,11 @@ from app.modules.api_keys.service import (
     LimitRuleInput,
 )
 from app.modules.proxy._service.websocket import mixin as websocket_mixin_module
-from app.modules.proxy.account_cache import set_account_routing_schedule
+from app.modules.proxy.account_cache import (
+    is_account_reserved,
+    refresh_account_quota_reserve,
+    set_account_routing_schedule,
+)
 from app.modules.proxy.affinity import _codex_session_selection_key
 from app.modules.proxy.capability_routing import (
     REQUIRED_CAPABILITY_HEADER,
@@ -4355,7 +4359,7 @@ def _install_scheduled_account_upstreams(
         del self, kwargs
         connect_headers.append(dict(headers))
         account_id, upstream = pending.popleft()
-        return SimpleNamespace(id=account_id), upstream
+        return SimpleNamespace(id=account_id, chatgpt_account_id=None), upstream
 
     monkeypatch.setattr(proxy_api_module, "_websocket_firewall_denial_response", allow_firewall)
     monkeypatch.setattr(proxy_api_module, "validate_proxy_api_key_authorization", allow_proxy_api_key)
@@ -4431,6 +4435,67 @@ def test_backend_responses_websocket_lets_a_streaming_response_finish_on_a_reser
     assert (finished["type"], finished["response"]["id"]) == ("response.completed", "resp_streaming")
     assert len(streaming.sent_text) == 1
     assert len(connect_headers) == 1
+
+
+def test_backend_responses_websocket_leaves_an_account_once_a_turn_reaches_its_quota_reserve(app_instance, monkeypatch):
+    def turn(response_id: str, used_percent: float) -> list[_FakeUpstreamMessage]:
+        created, completed = _response_messages(response_id, "response.created", "response.completed")
+        reset_at = int(time.time()) + 3600
+        rate_limits = {
+            "type": "codex.rate_limits",
+            "rate_limits": {"primary": {"used_percent": used_percent, "window_minutes": 300, "reset_at": reset_at}},
+        }
+        return [created, _FakeUpstreamMessage("text", text=json.dumps(rate_limits, separators=(",", ":"))), completed]
+
+    reserved = _SequencedUpstreamWebSocket(
+        [], deferred_message_batches=[turn("resp_1", 60.0), turn("resp_2", 80.0), turn("resp_never", 81.0)]
+    )
+    replacement = _FakeUpstreamWebSocket(turn("resp_3", 1.0))
+    _install_scheduled_account_upstreams(
+        monkeypatch, [("acct_reserve_ws", reserved), ("acct_reserve_ws_other", replacement)]
+    )
+
+    async def add_account() -> None:
+        async with SessionLocal() as session:
+            session.add(
+                Account(
+                    id="acct_reserve_ws",
+                    codex_installation_id="install-reserve-ws",
+                    email="reserve-ws@example.com",
+                    plan_type="plus",
+                    access_token_encrypted=b"a",
+                    refresh_token_encrypted=b"r",
+                    id_token_encrypted=b"i",
+                    last_refresh=proxy_module.utcnow(),
+                    status=AccountStatus.ACTIVE,
+                    quota_reserve_primary_percent=20,
+                )
+            )
+            await session.commit()
+        await refresh_account_quota_reserve("acct_reserve_ws", configured=True)
+
+    completed: list[str] = []
+    with TestClient(app_instance) as client:
+        assert client.portal is not None
+        client.portal.call(add_account)
+        with client.websocket_connect("/backend-api/codex/responses") as websocket:
+            for index in range(3):
+                websocket.send_text(
+                    json.dumps({"type": "response.create", "model": "gpt-5.4", "input": f"turn {index}"})
+                )
+                while (event := json.loads(websocket.receive_text()))["type"] != "response.completed":
+                    pass
+                completed.append(event["response"]["id"])
+                if index == 1:
+                    # The turn's own usage report is ingested in the background.
+                    deadline = time.monotonic() + 5
+                    while not is_account_reserved("acct_reserve_ws") and time.monotonic() < deadline:
+                        time.sleep(0.01)
+
+    assert completed == ["resp_1", "resp_2", "resp_3"]
+    assert len(reserved.sent_text) == 2
+    assert reserved.closed is True
+    assert len(replacement.sent_text) == 1
 
 
 def test_backend_responses_websocket_reconnect_keeps_session_affinity_with_fresh_generated_turn_states(

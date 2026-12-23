@@ -35,6 +35,7 @@ from app.core.balancer import (
 from app.core.clock import Clock
 from app.core.crypto import TokenEncryptor
 from app.db.models import Account, AdditionalUsageHistory, UsageHistory
+from app.modules.accounts.schedule import Reservation
 from app.modules.proxy._load_balancer.sticky_selection import (
     SelectionInputsProtocol,
     _account_cap_error_code,
@@ -69,6 +70,7 @@ class StatesBuilder(Protocol):
         now: float | None = None,
         routing_policy_override: str | None = None,
         ignore_standard_quota_account_ids: frozenset[str] = frozenset(),
+        quota_reservations: Mapping[str, Reservation] | None = None,
         encryptor: TokenEncryptor | None = None,
         routing_tunables: RoutingTunables | None = None,
         soft_drain_enabled: bool | None = None,
@@ -236,6 +238,7 @@ def _observe_selection_states(
         now=owner._clock.time(),
         routing_policy_override=selection_inputs.routing_policy_override,
         ignore_standard_quota_account_ids=selection_inputs.ignore_standard_quota_account_ids,
+        quota_reservations=selection_inputs.quota_reservations,
         encryptor=owner._encryptor,
         routing_tunables=routing_tunables,
         soft_drain_enabled=soft_drain_enabled,

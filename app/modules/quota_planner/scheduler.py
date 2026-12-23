@@ -14,6 +14,7 @@ from app.db.models import DashboardSettings
 from app.db.session import get_background_session
 from app.modules.accounts.repository import AccountsRepository
 from app.modules.proxy.load_balancer import _build_states, effective_routing_tunables
+from app.modules.proxy.quota_reserve import quota_reservations
 from app.modules.quota_planner.logic import build_demand_forecast, plan_shadow_actions, simulate_pool
 from app.modules.quota_planner.repository import QuotaPlannerRepository
 from app.modules.quota_planner.warmup import QuotaWarmupService
@@ -100,6 +101,13 @@ class QuotaPlannerScheduler:
                 latest_primary=latest_primary,
                 latest_secondary=latest_secondary,
                 latest_monthly=latest_monthly,
+                quota_reservations=quota_reservations(
+                    accounts,
+                    latest_primary=latest_primary,
+                    latest_secondary=latest_secondary,
+                    latest_monthly=latest_monthly,
+                    now=time.time(),
+                ),
                 runtime={},
                 routing_tunables=effective_routing_tunables(dashboard_settings),
                 soft_drain_enabled=resolve_resilience_toggles(dashboard_settings).soft_drain_enabled,

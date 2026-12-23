@@ -5,7 +5,7 @@ import type { InviteDescription } from "@/features/auth/schemas";
 import type { DashboardRole, DashboardUser } from "@/features/access/api";
 import type { AuditEntry, AuthProvider, RoleMapping, ScimToken } from "@/features/organisation/api";
 
-import { AccountScheduleUpdateRequestSchema } from "@/features/accounts/schemas";
+import { AccountQuotaReserveSchema, AccountScheduleUpdateRequestSchema } from "@/features/accounts/schemas";
 import {
   LIMIT_TYPES,
   LIMIT_WINDOWS,
@@ -1171,6 +1171,27 @@ export const handlers = [
     }
     account.schedule = payload.schedule;
     return HttpResponse.json({ accountId, schedule: account.schedule });
+  }),
+
+  http.put("/api/accounts/:accountId/quota-reserve", async ({ params, request }) => {
+    const accountId = String(params.accountId);
+    const account = findAccount(accountId);
+    if (!account) {
+      return HttpResponse.json(
+        { error: { code: "account_not_found", message: "Account not found" } },
+        { status: 404 },
+      );
+    }
+    const payload = await parseJsonBody(request, AccountQuotaReserveSchema);
+    if (!payload) {
+      return HttpResponse.json(
+        { error: { code: "validation_error", message: "Invalid quota reserve payload" } },
+        { status: 422 },
+      );
+    }
+    const configured = payload.primaryPercent !== null || payload.secondaryPercent !== null;
+    account.quotaReserve = configured ? payload : null;
+    return HttpResponse.json({ accountId, quotaReserve: payload });
   }),
 
   http.patch("/api/accounts/:accountId", async ({ params, request }) => {
