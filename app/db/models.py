@@ -148,6 +148,11 @@ class Account(Base):
     # ``app.modules.accounts.schedule``. NULL means no schedule. Whether the
     # account is reserved right now is derived from it, never stored.
     usage_schedule: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    # Share of the 5-hour and the weekly (or monthly) quota, in percent, that pooled
+    # traffic must leave on this account. NULL means no reserve for that window.
+    # Whether the reserve is reached is derived from the usage rows, never stored.
+    quota_reserve_primary_percent: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    quota_reserve_secondary_percent: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Pending-deletion marker: set by the fast DELETE path, consumed by the
     # background deletion worker, cleared only by a credential replacement
     # (re-import/reauth) that supersedes the deletion. Non-NULL rows are

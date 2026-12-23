@@ -102,6 +102,7 @@ EXPECTED_REQUIREMENTS: dict[tuple[str, str], PermissionRequirement] = {
     ("PUT", "/api/accounts/{account_id}/limit-warmup"): PermissionRequirement(Permission.ACCOUNTS_WRITE),
     ("PUT", "/api/accounts/{account_id}/routing-policy"): PermissionRequirement(Permission.ACCOUNTS_WRITE),
     ("PUT", "/api/accounts/{account_id}/schedule"): PermissionRequirement(Permission.ACCOUNTS_WRITE),
+    ("PUT", "/api/accounts/{account_id}/quota-reserve"): PermissionRequirement(Permission.ACCOUNTS_WRITE),
     ("POST", "/api/accounts/{account_id}/usage-reset-credits/consume"): PermissionRequirement(
         Permission.ACCOUNTS_WRITE
     ),

@@ -134,6 +134,9 @@ export function createAccountSummary(
 		schedule: null,
 		reserved: false,
 		reservedUntil: null,
+		quotaReserve: null,
+		quotaReserveReached: false,
+		quotaReservedUntil: null,
 		securityWorkAuthorized: false,
 		usage: {
 			primaryRemainingPercent: 82,

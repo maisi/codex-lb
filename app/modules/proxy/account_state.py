@@ -462,6 +462,17 @@ def _normalize_usage_inputs(
     )
 
 
+def _select_long_window_entry(
+    *,
+    account: Account,
+    monthly_entry: UsageHistory | None,
+    secondary_entry: UsageHistory | AdditionalUsageHistory | None,
+) -> UsageHistory | AdditionalUsageHistory | None:
+    if monthly_entry is not None and usage_core.capacity_for_plan(account.plan_type, "monthly") is not None:
+        return monthly_entry
+    return secondary_entry
+
+
 def _health_tier_primary_used(*, plan_type: str | None, primary_used: float | None) -> float | None:
     """Drop primary usage when the plan has no primary-window capacity."""
     # Storage may retain a legacy/synthetic primary row for free accounts. The

@@ -104,6 +104,17 @@ class AccountScheduleSettings(DashboardModel):
         )
 
 
+class AccountQuotaReserve(DashboardModel):
+    """Percent of each quota that pooled traffic leaves on the account; null means no reserve.
+
+    ``secondary_percent`` applies to the long window: weekly, or monthly on
+    plans that only have a monthly quota.
+    """
+
+    primary_percent: int | None = Field(ge=1, le=99)
+    secondary_percent: int | None = Field(ge=1, le=99)
+
+
 class AccountSummary(DashboardModel):
     account_id: str
     chatgpt_account_id: str | None = None
@@ -121,6 +132,11 @@ class AccountSummary(DashboardModel):
     # ``reserved_until`` on a reserved account means it has no foreseeable end.
     reserved: bool = False
     reserved_until: datetime | None = None
+    quota_reserve: AccountQuotaReserve | None = None
+    # Derived from the latest usage when the summary is built. A null
+    # ``quota_reserved_until`` on a reached reserve means the reset is unknown.
+    quota_reserve_reached: bool = False
+    quota_reserved_until: datetime | None = None
     security_work_authorized: bool = False
     # True when this instance BORROWS the account's tokens from a peer (token
     # vending) rather than owning/rotating them. Operators must not
@@ -240,6 +256,11 @@ class AccountScheduleUpdateRequest(DashboardModel):
 class AccountScheduleUpdateResponse(DashboardModel):
     account_id: str
     schedule: AccountScheduleSettings | None
+
+
+class AccountQuotaReserveUpdateResponse(DashboardModel):
+    account_id: str
+    quota_reserve: AccountQuotaReserve
 
 
 class AccountDeleteResponse(DashboardModel):

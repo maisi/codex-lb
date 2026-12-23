@@ -93,6 +93,8 @@ from app.core.resilience.network_recovery import (
 from app.core.resilience.toggles import bind_resilience_toggles
 from app.core.types import JsonValue
 from app.core.upstream_proxy import UpstreamProxyRouteError
+from app.core.usage.live_hub import publish_live_usage
+from app.core.usage.live_snapshots import EVENT_MARKER, parse_rate_limit_event_text
 from app.core.utils.request_id import get_request_id, reset_request_id, set_request_id
 from app.core.utils.sse import CODEX_KEEPALIVE_FRAME as CODEX_KEEPALIVE_FRAME  # noqa: F401
 from app.core.utils.sse import format_sse_event
@@ -2220,7 +2222,8 @@ class _WebSocketMixin:
                     # Reusing the existing socket would bypass sticky
                     # selection, so the unavailable raw owner would never be
                     # compared, tombstoned, or replaced, and an account whose
-                    # reserved hours began would keep serving turns. A turn is
+                    # reserved hours began or whose quota reserve was reached
+                    # would keep serving turns. A turn is
                     # movable only before dispatch and cannot retire a socket
                     # that still owns another response.
                     async with pending_lock:
@@ -5207,6 +5210,12 @@ class _WebSocketMixin:
                     continue
                 if message.kind == "text" and message.text is not None:
                     downstream_activity.mark()
+                    if EVENT_MARKER in message.text:
+                        publish_live_usage(
+                            parse_rate_limit_event_text(message.text),
+                            account_id=account_id_value,
+                            chatgpt_account_id=account.chatgpt_account_id,
+                        )
                     terminal_task = scheduler.create_task(
                         _process_and_forward_upstream_websocket_text(
                             proxy,

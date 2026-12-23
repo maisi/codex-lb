@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import anyio
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.core.cache.invalidation import (
     NAMESPACE_ACCOUNT_ROUTING,
@@ -16,7 +16,8 @@ from app.core.cache.invalidation import (
 from app.core.clock import REAL_CLOCK, Clock
 from app.db.models import Account, AccountStatus
 from app.db.session import SessionLocal, close_session
-from app.modules.accounts.schedule import account_reservation
+from app.modules.accounts.schedule import Reservation, account_reservation
+from app.modules.proxy.quota_reserve import has_quota_reserve, is_held, load_quota_reservations
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -112,6 +113,10 @@ class RoutingAvailabilityCache:
     The snapshot also carries each account's schedule. Whether an account is reserved
     is evaluated per call, so the boundary needs no refresh and no invalidation.
 
+    Quota reserves depend on usage, which does change between rebuilds: whoever
+    commits usage calls ``refresh_quota_reserve``, and a hold that starts, moves or
+    ends is propagated like a pause.
+
     When the snapshot is unseeded (unit tests, poller not running) the cache degrades
     to the historical process-local set semantics.
     """
@@ -127,6 +132,10 @@ class RoutingAvailabilityCache:
         self._snapshot: dict[str, AccountStatus] | None = None
         self._local_marks: set[str] = set()
         self._schedules: dict[str, str] = {}
+        # Every account with a quota reserve, and the hold on it if the reserve is reached.
+        self._quota_reservations: dict[str, Reservation | None] = {}
+        # Keeps an older usage read from overwriting the hold a newer one produced.
+        self._quota_reserve_lock = anyio.Lock()
 
     @property
     def seeded(self) -> bool:
@@ -150,8 +159,35 @@ class RoutingAvailabilityCache:
             self._schedules[account_id] = usage_schedule
         _request_account_routing_bump()
 
+    async def refresh_quota_reserve(self, account_id: str, *, configured: bool = False) -> None:
+        """Re-evaluate the hold on ``account_id`` after its usage was committed.
+
+        ``configured`` says that the reserve itself changed; otherwise an account
+        without a reserve costs no database read.
+        """
+        if not configured and account_id not in self._quota_reservations:
+            return
+        async with self._quota_reserve_lock:
+            session = (self._session_factory or SessionLocal)()
+            try:
+                account = await session.get(Account, account_id)
+                accounts = [] if account is None else [account]
+                holds = await load_quota_reservations(session, accounts, now=self._clock.time())
+                has_reserve = account is not None and has_quota_reserve(account)
+            finally:
+                await close_session(session)
+            before = self._quota_reservations.pop(account_id, None)
+            if has_reserve:
+                self._quota_reservations[account_id] = holds.get(account_id)
+        if configured or before != holds.get(account_id):
+            _account_selection_cache.invalidate()
+            _request_account_routing_bump()
+
     def is_reserved(self, account_id: str) -> bool:
-        return account_reservation(self._schedules.get(account_id), self._clock.time()) is not None
+        now = self._clock.time()
+        return account_reservation(self._schedules.get(account_id), now) is not None or is_held(
+            self._quota_reservations.get(account_id), now
+        )
 
     def is_unavailable(self, account_id: str) -> bool:
         if account_id in self._local_marks or self.is_reserved(account_id):
@@ -182,11 +218,24 @@ class RoutingAvailabilityCache:
         """
         marks_before_refresh = frozenset(self._local_marks)
         factory = self._session_factory or SessionLocal
-        session = factory()
-        try:
-            rows = (await session.execute(select(Account.id, Account.status, Account.usage_schedule))).all()
-        finally:
-            await close_session(session)
+        async with self._quota_reserve_lock:
+            session = factory()
+            try:
+                rows = (await session.execute(select(Account.id, Account.status, Account.usage_schedule))).all()
+                with_reserve = (
+                    await session.scalars(
+                        select(Account).where(
+                            or_(
+                                Account.quota_reserve_primary_percent.is_not(None),
+                                Account.quota_reserve_secondary_percent.is_not(None),
+                            )
+                        )
+                    )
+                ).all()
+                holds = await load_quota_reservations(session, with_reserve, now=self._clock.time())
+                self._quota_reservations = {account.id: holds.get(account.id) for account in with_reserve}
+            finally:
+                await close_session(session)
         snapshot: dict[str, AccountStatus] = {account_id: status for account_id, status, _ in rows}
         self._snapshot = snapshot
         self._schedules = {account_id: schedule for account_id, _, schedule in rows if schedule is not None}
@@ -203,6 +252,7 @@ class RoutingAvailabilityCache:
         self._snapshot = None
         self._local_marks.clear()
         self._schedules.clear()
+        self._quota_reservations.clear()
 
 
 _account_selection_cache = AccountSelectionCache()
@@ -243,7 +293,12 @@ def set_account_routing_schedule(account_id: str, usage_schedule: str | None) ->
     _routing_availability_cache.set_schedule(account_id, usage_schedule)
 
 
+async def refresh_account_quota_reserve(account_id: str, *, configured: bool = False) -> None:
+    await _routing_availability_cache.refresh_quota_reserve(account_id, configured=configured)
+
+
 def is_account_reserved(account_id: str) -> bool:
+    """Whether the account is held back from the pool, by its schedule or by its quota reserve."""
     return _routing_availability_cache.is_reserved(account_id)
 
 

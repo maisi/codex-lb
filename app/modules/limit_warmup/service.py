@@ -27,6 +27,7 @@ from app.modules.accounts.auth_manager import AuthManager
 from app.modules.accounts.repository import AccountsRepository
 from app.modules.accounts.schedule import account_reservation
 from app.modules.accounts.token_vending import vend_authority_for_account
+from app.modules.proxy.quota_reserve import quota_reservation
 from app.modules.usage.mappers import usage_history_to_window_row
 
 logger = logging.getLogger(__name__)
@@ -373,16 +374,28 @@ class LimitWarmupService:
             raise RuntimeError("LimitWarmupService requires a sender")
         send_tasks: dict[asyncio.Task[LimitWarmupSendOutcome], AccountLimitWarmup] = {}
         send_semaphore = asyncio.Semaphore(_MAX_CONCURRENT_WARMUP_SENDS)
-        stagger_source = accounts if stagger_accounts is None else stagger_accounts
-        staggered_accounts = [
-            account
-            for account in stagger_source
-            if _account_is_safe_candidate(account) and account.limit_warmup_enabled
-        ]
         now = utcnow()
 
-        for account in accounts:
+        def is_candidate(account: Account) -> bool:
             if not _account_is_safe_candidate(account):
+                return False
+            # ``after_secondary`` already carries the monthly row of monthly-only plans.
+            quota_hold = quota_reservation(
+                account,
+                primary_entry=after_primary.get(account.id),
+                secondary_entry=after_secondary.get(account.id),
+                monthly_entry=None,
+                now=naive_utc_to_epoch(now),
+            )
+            return quota_hold is None
+
+        stagger_source = accounts if stagger_accounts is None else stagger_accounts
+        staggered_accounts = [
+            account for account in stagger_source if is_candidate(account) and account.limit_warmup_enabled
+        ]
+
+        for account in accounts:
+            if not is_candidate(account):
                 continue
             if not account.limit_warmup_enabled:
                 continue

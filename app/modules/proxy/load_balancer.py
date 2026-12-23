@@ -5,7 +5,7 @@ import inspect
 import json
 import logging
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Iterable
 from uuid import uuid4
@@ -19,6 +19,7 @@ from app.core.balancer import (
     ROUTING_POLICY_PRESERVE,
     TRAFFIC_CLASS_FOREGROUND,
     TRAFFIC_CLASS_OPPORTUNISTIC,
+    USAGE_LIMIT_REACHED,
     AccountState,
     ResetPreferenceWindow,
     RoutingCostsByAccount,
@@ -60,7 +61,7 @@ from app.core.usage.refresh_policy import usage_freshness_horizon_seconds
 from app.core.utils.time import to_utc_naive, utcnow
 from app.db.models import Account, AccountStatus, AdditionalUsageHistory, StickySessionKind, UsageHistory
 from app.db.snapshot import clone_row
-from app.modules.accounts.schedule import account_reservation
+from app.modules.accounts.schedule import Reservation, account_reservation
 from app.modules.proxy import routing_trace
 from app.modules.proxy._load_balancer.error_rate import (
     record_outcome_locked,
@@ -170,6 +171,9 @@ from app.modules.proxy.account_state import (
     _rate_limited_freshness_entry as _rate_limited_freshness_entry,
 )
 from app.modules.proxy.account_state import (
+    _select_long_window_entry as _select_long_window_entry,
+)
+from app.modules.proxy.account_state import (
     _state_from_account as _reconstruct_account_state,
 )
 from app.modules.proxy.account_state import (
@@ -196,6 +200,7 @@ from app.modules.proxy.fair_share import (
     effective_stream_pool_capacity,
     evaluate_stream_fair_share,
 )
+from app.modules.proxy.quota_reserve import is_held, quota_reservations
 from app.modules.proxy.repo_bundle import ProxyRepoFactory, ProxyRepositories
 from app.modules.quota_planner.logic import PlannerSettings
 from app.modules.usage.additional_quota_keys import (
@@ -276,6 +281,9 @@ class _SelectionInputs(SelectionInputsProtocol):
     persist_standard_quota_status: bool = True
     routing_policy_override: str | None = None
     quota_admitted_catalog_omission_account_ids: frozenset[str] = frozenset()
+    # Accounts at their quota reserve, always judged by the standard windows even
+    # when ``latest_*`` carries a model's own additional quota.
+    quota_reservations: dict[str, Reservation] = field(default_factory=dict)
     # C2-3 resilience toggles: resolved once per selection from the dashboard
     # snapshot passed to ``select_account``; None = inherit the env alias.
     soft_drain_enabled: bool | None = None
@@ -824,6 +832,7 @@ class LoadBalancer:
                     quota_admitted_catalog_omission_account_ids=(
                         selection_inputs.quota_admitted_catalog_omission_account_ids
                     ),
+                    quota_reservations=selection_inputs.quota_reservations,
                 )
             if excluded_ids and selection_inputs.accounts:
                 filtered_accounts = [account for account in selection_inputs.accounts if account.id not in excluded_ids]
@@ -862,6 +871,7 @@ class LoadBalancer:
                     quota_admitted_catalog_omission_account_ids=(
                         selection_inputs.quota_admitted_catalog_omission_account_ids
                     ),
+                    quota_reservations=selection_inputs.quota_reservations,
                 )
             if required_continuity_owner:
                 assert required_account_id is not None
@@ -1163,6 +1173,19 @@ class LoadBalancer:
                     error_message=error_message,
                     error_code=OPPORTUNISTIC_BURN_WINDOW_CLOSED,
                 )
+            if allow_usage_exhaustion_error and (
+                selection_error_code == USAGE_LIMIT_REACHED
+                or (selection_error_code is None and error_message == "No available accounts")
+            ):
+                quota_exhaustion = _quota_reserve_exhaustion(
+                    selection_inputs,
+                    now=self._clock.time(),
+                    others_exhausted=selection_error_code == USAGE_LIMIT_REACHED,
+                    others_reset_at=selection_resets_at,
+                )
+                if quota_exhaustion is not None:
+                    selection_error_code = USAGE_LIMIT_REACHED
+                    error_message, selection_resets_at = quota_exhaustion
             if error_message == "No available accounts" and not owner_restricted_selection:
                 set_degraded(_unavailable_pool_reason(selection_inputs.accounts, self._clock.time()))
                 error_message = _format_degraded_error_message(error_message)
@@ -1568,6 +1591,13 @@ class LoadBalancer:
                 persist_standard_quota_status=True,
                 routing_policy_override=routing_policy_override,
                 quota_admitted_catalog_omission_account_ids=quota_admitted_catalog_omission_account_ids,
+                quota_reservations=quota_reservations(
+                    accounts,
+                    latest_primary=standard_latest_primary,
+                    latest_secondary=standard_latest_secondary,
+                    latest_monthly=latest_monthly,
+                    now=self._clock.time(),
+                ),
             )
             await self._selection_inputs_cache.set(
                 _clone_selection_inputs(selection_inputs), key=cache_key, generation=load_generation
@@ -2252,6 +2282,7 @@ def _build_states(
     now: float | None = None,
     routing_policy_override: str | None = None,
     ignore_standard_quota_account_ids: frozenset[str] = frozenset(),
+    quota_reservations: Mapping[str, Reservation] | None = None,
     encryptor: TokenEncryptor | None = None,
     routing_tunables: RoutingTunables | None = None,
     soft_drain_enabled: bool | None = None,
@@ -2268,6 +2299,8 @@ def _build_states(
         # Evaluated here rather than when the inputs load: the snapshot outlives a
         # schedule boundary, and its account count doubles as ownership proof.
         if account_reservation(account.usage_schedule, now) is not None:
+            continue
+        if quota_reservations is not None and is_held(quota_reservations.get(account.id), now):
             continue
         secondary_entry: UsageHistory | AdditionalUsageHistory | None = latest_secondary.get(account.id)
         if account.id not in ignore_standard_quota_account_ids:
@@ -2480,17 +2513,6 @@ def background_recovery_state_from_account(
     return state
 
 
-def _select_long_window_entry(
-    *,
-    account: Account,
-    monthly_entry: UsageHistory | None,
-    secondary_entry: UsageHistory | AdditionalUsageHistory | None,
-) -> UsageHistory | AdditionalUsageHistory | None:
-    if monthly_entry is not None and usage_core.capacity_for_plan(account.plan_type, "monthly") is not None:
-        return monthly_entry
-    return secondary_entry
-
-
 def _filter_accounts_for_model(
     accounts: list[Account],
     model: str,
@@ -2576,6 +2598,7 @@ def _clone_selection_inputs(selection_inputs: SelectionInputs) -> SelectionInput
         quota_admitted_catalog_omission_account_ids=frozenset(
             selection_inputs.quota_admitted_catalog_omission_account_ids
         ),
+        quota_reservations=dict(selection_inputs.quota_reservations),
     )
 
 
@@ -2589,6 +2612,38 @@ def _is_upstream_circuit_breaker_open(circuit_breaker_enabled: bool) -> bool:
     if not circuit_breaker_enabled:
         return False
     return are_all_account_circuit_breakers_open()
+
+
+def _quota_reserve_exhaustion(
+    selection_inputs: _SelectionInputs,
+    *,
+    now: float,
+    others_exhausted: bool,
+    others_reset_at: int | None,
+) -> tuple[str, int | None] | None:
+    """Describe a pool that quota reserves emptied, as ``(message, resets_at)``.
+
+    To a client a reserve is a used-up quota: the same structured 429, with the
+    time the first account returns. ``others_exhausted`` says that every account
+    without a hold has already used up its quota.
+    """
+    quota_holds = 0
+    resets = [] if others_reset_at is None else [float(others_reset_at)]
+    for account in selection_inputs.accounts:
+        schedule_hold = account_reservation(account.usage_schedule, now)
+        quota_hold = selection_inputs.quota_reservations.get(account.id)
+        ends: list[float | None] = [] if schedule_hold is None else [schedule_hold.until]
+        if is_held(quota_hold, now):
+            quota_holds += 1
+            ends.append(quota_hold.until)
+        elif schedule_hold is None and not others_exhausted:
+            return None
+        known_ends = [end for end in ends if end is not None]
+        if known_ends and len(known_ends) == len(ends):
+            resets.append(max(known_ends))
+    if not quota_holds:
+        return None
+    return "The remaining quota of the available accounts is reserved", int(min(resets)) if resets else None
 
 
 def _unavailable_pool_reason(accounts: Collection[Account], now: float) -> str:

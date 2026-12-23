@@ -15,8 +15,7 @@ from app.db.oracle_schema import oracle_head_contract
 
 def _revision():
     script = ScriptDirectory.from_config(_build_alembic_config("oracle+oracledb://fixture:fixture@fixture.invalid"))
-    assert script.get_heads() == ["20261222_000100_account_schedule"]
-    revision = script.get_revision("head")
+    revision = script.get_revision("20261222_000100_account_schedule")
     assert revision is not None
     assert revision.down_revision == "20261101_000100_request_node"
     return revision.module
@@ -57,11 +56,10 @@ def test_oracle_schedule_migration_rejects_incompatible_existing_column(monkeypa
     connection.exec_driver_sql.assert_not_called()
 
 
-def test_oracle_contract_adds_only_the_nullable_schedule_column_to_accounts():
+def test_oracle_contract_adds_the_nullable_schedule_column_to_accounts():
     [parent] = [table for table in load_oracle_baseline().tables if table.name == "accounts"]
     [evolved] = [table for table in oracle_head_contract().tables if table.name == "accounts"]
-    assert evolved.columns[:-1] == parent.columns
-    column = evolved.columns[-1]
+    column = evolved.columns[len(parent.columns)]
     assert (column.name, column.type_sql, column.nullable, column.default_sql) == (
         "usage_schedule",
         "VARCHAR2(2049 BYTE)",

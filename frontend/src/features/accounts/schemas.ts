@@ -85,6 +85,19 @@ export const AccountScheduleUpdateResponseSchema = AccountScheduleUpdateRequestS
   accountId: z.string(),
 });
 
+// Percent of each quota the pool leaves on the account; null means no reserve.
+// ``secondaryPercent`` covers the weekly window, or the monthly one on plans
+// that only have a monthly quota.
+export const AccountQuotaReserveSchema = z.object({
+  primaryPercent: z.number().int().min(1).max(99).nullable(),
+  secondaryPercent: z.number().int().min(1).max(99).nullable(),
+});
+
+export const AccountQuotaReserveUpdateResponseSchema = z.object({
+  accountId: z.string(),
+  quotaReserve: AccountQuotaReserveSchema,
+});
+
 export const AccountSummarySchema = z.object({
   accountId: z.string(),
   chatgptAccountId: z.string().nullable().optional(),
@@ -100,6 +113,9 @@ export const AccountSummarySchema = z.object({
   schedule: AccountScheduleSchema.nullable().optional(),
   reserved: z.boolean().optional(),
   reservedUntil: z.iso.datetime({ offset: true }).nullable().optional(),
+  quotaReserve: AccountQuotaReserveSchema.nullable().optional(),
+  quotaReserveReached: z.boolean().optional(),
+  quotaReservedUntil: z.iso.datetime({ offset: true }).nullable().optional(),
   securityWorkAuthorized: z.boolean().optional(),
   // True when this instance borrows the account's tokens from a peer (token
   // vending). Remote accounts are recovered via Force Probe (a vend check),
@@ -381,6 +397,7 @@ export type ConsumeRateLimitResetCreditResponse = z.infer<
 >;
 export type AccountSchedule = z.infer<typeof AccountScheduleSchema>;
 export type AccountScheduleDay = (typeof ACCOUNT_SCHEDULE_DAYS)[number];
+export type AccountQuotaReserve = z.infer<typeof AccountQuotaReserveSchema>;
 export type AccountRoutingPolicy = z.infer<typeof AccountRoutingPolicySchema>;
 export type AccountAliasResponse = z.infer<typeof AccountAliasResponseSchema>;
 export type AccountLimitWarmupStatus = z.infer<

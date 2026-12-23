@@ -239,7 +239,7 @@ async def test_proxy_stream_bare_session_spills_under_cap_without_rebinding(asyn
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("unavailable_because", ["quota_exceeded", "reserved"])
+@pytest.mark.parametrize("unavailable_because", ["quota_exceeded", "reserved", "quota_reserve"])
 async def test_codex_goal_restart_retires_unavailable_legacy_owner_and_stays_on_replacement(
     async_client,
     monkeypatch,
@@ -320,6 +320,15 @@ async def test_codex_goal_restart_retires_unavailable_legacy_owner_and_stays_on_
                 update(Account).where(Account.id == owner_id).values(status=AccountStatus.QUOTA_EXCEEDED)
             )
             await session.commit()
+    elif unavailable_because == "quota_reserve":
+        async with SessionLocal() as session:
+            await UsageRepository(session).add_entry(
+                owner_id, 90.0, window="secondary", reset_at=int(time.time()) + 72 * 3600, window_minutes=10080
+            )
+        saved = await async_client.put(
+            f"/api/accounts/{owner_id}/quota-reserve", json={"primaryPercent": None, "secondaryPercent": 20}
+        )
+        assert saved.status_code == 200
     else:
         schedule = {
             "timezone": "UTC",
