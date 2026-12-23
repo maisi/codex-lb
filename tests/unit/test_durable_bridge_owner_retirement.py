@@ -3,6 +3,7 @@ from __future__ import annotations
 import time
 from collections.abc import AsyncIterator, Callable
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 import pytest
 from sqlalchemy import select, update
@@ -16,11 +17,13 @@ from app.db.models import (
     HttpBridgeOperationRecord,
     HttpBridgeSessionAlias,
     HttpBridgeSessionRecord,
+    StickySessionKind,
 )
 from app.modules.accounts.schedule import SCHEDULE_DAYS, AccountSchedule, serialize_account_schedule
 from app.modules.proxy.account_eligibility import HARD_OWNER_UNAVAILABLE_STATUSES
 from app.modules.proxy.durable_bridge_coordinator import DurableBridgeSessionCoordinator
 from app.modules.proxy.durable_bridge_repository import DurableBridgeRepository
+from app.modules.proxy.sticky_repository import StickySessionsRepository
 
 pytestmark = pytest.mark.unit
 
@@ -653,6 +656,60 @@ async def test_request_path_treats_the_end_of_reserved_hours_as_the_horizon(
     lookup = await _lookup(coordinator)
     assert lookup is not None
     assert lookup.continuity_abandoned is retired
+
+
+@pytest.mark.parametrize("continuity", ["durable_bridge", "session_header"])
+@pytest.mark.parametrize("schedule_removed", [False, True])
+async def test_retirement_requires_the_schedule_that_was_evaluated(
+    async_session_factory: Callable[[], AsyncSession],
+    coordinator: DurableBridgeSessionCoordinator,
+    monkeypatch: pytest.MonkeyPatch,
+    continuity: str,
+    schedule_removed: bool,
+) -> None:
+    """Removing the schedule between the evaluation and the write must win."""
+    await _add_account(
+        async_session_factory,
+        "acc-reserved",
+        AccountStatus.ACTIVE,
+        usage_schedule=_reserved_for(timedelta(hours=8)),
+    )
+    session_id = await _claim(coordinator, account_id="acc-reserved")
+
+    async with async_session_factory() as session:
+        sticky = StickySessionsRepository(session)
+        await sticky.upsert("raw-session", "acc-reserved", kind=StickySessionKind.CODEX_SESSION)
+
+        execute = session.execute
+        statements = 0
+
+        async def execute_then_remove_schedule(*args: Any, **kwargs: Any) -> Any:
+            nonlocal statements
+            result = await execute(*args, **kwargs)
+            statements += 1
+            if schedule_removed and statements == 1:
+                await execute(update(Account).values(usage_schedule=None))
+            return result
+
+        monkeypatch.setattr(session, "execute", execute_then_remove_schedule)
+        if continuity == "durable_bridge":
+            retired = await DurableBridgeRepository(session).retire_continuity_owner_if_unavailable(
+                session_id,
+                expected_account_id="acc-reserved",
+                recovery_deadline_epoch=_epoch_in(7200),
+                now=time.time(),
+            )
+        else:
+            retired = await sticky.abandon_legacy_session_header_owner_if_unavailable(
+                "raw-session",
+                kind=StickySessionKind.CODEX_SESSION,
+                expected_account_id="acc-reserved",
+                now=time.time(),
+            )
+
+    # Both the evaluation and the conditional write ran.
+    assert statements == 2
+    assert retired is not schedule_removed
 
 
 async def test_scheduled_sweep_keeps_an_owner_that_is_only_reserved(
