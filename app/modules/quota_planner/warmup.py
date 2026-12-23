@@ -22,6 +22,7 @@ from app.core.utils.shared_future import _await_cleanup_deferring_cancellation
 from app.core.utils.time import naive_utc_to_epoch, utcnow
 from app.db.models import Account, AccountStatus, DashboardSettings, QuotaPlannerDecision
 from app.modules.accounts.repository import AccountsRepository
+from app.modules.accounts.schedule import account_reservation
 from app.modules.api_keys.repository import ApiKeysRepository
 from app.modules.api_keys.service import (
     ApiKeyInvalidError,
@@ -139,6 +140,9 @@ class QuotaWarmupService:
             account=account,
             model=resolved_model,
             force_probe=force_probe,
+            # Only the scheduler hands in a decision; an operator's "warm now"
+            # names the account and is honored during its reserved hours.
+            planned=decision_id is not None,
         )
         if not allowed:
             if decision.status == "executing" and warmup_claim_is_expired(decision):
@@ -524,6 +528,7 @@ class QuotaWarmupService:
         account: Account | None,
         model: str,
         force_probe: bool,
+        planned: bool,
     ) -> tuple[bool, str]:
         if account is None:
             return False, "account_not_found"
@@ -537,6 +542,8 @@ class QuotaWarmupService:
             return False, "dry_run_enabled"
         if account.status != AccountStatus.ACTIVE:
             return False, f"account_status_{account.status.value}"
+        if planned and account_reservation(account.usage_schedule, time.time()) is not None:
+            return False, "account_reserved_by_schedule"
 
         latest = (await self._usage.latest_by_account()).get(account.id)
         if _sample_blocks_short_window_planning(latest):

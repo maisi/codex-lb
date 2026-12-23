@@ -1,4 +1,4 @@
-import { Flame, Shield, ShieldCheck } from "lucide-react";
+import { CalendarClock, Flame, Shield, ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { Badge } from "@/components/ui/badge";
@@ -80,7 +80,9 @@ export function AccountListItem({
   const showSecondaryRow =
     !monthlyOnly && hasSecondaryWindow && (quotaDisplay !== "5h" || !hasPrimaryWindow);
   const visibleQuotaRows = Number(showPrimaryRow) + Number(showSecondaryRow) + Number(showMonthlyRow);
-  const showRoutingPolicy = status !== "reauth" && status !== "deactivated";
+  const reserved = account.reserved === true;
+  // The policy ranks an account the proxy may pick; a reserved one is not picked.
+  const showRoutingPolicy = status !== "reauth" && status !== "deactivated" && !reserved;
   const warmupLabel = account.limitWarmupEnabled ? t("accounts.listItem.warmupOn") : t("accounts.listItem.warmupOff");
   const warmupMeta = account.limitWarmup
     ? `${formatSlug(account.limitWarmup.status)} | ${formatSlug(account.limitWarmup.model)} | ${formatDateTimeInline(account.limitWarmup.completedAt ?? account.limitWarmup.attemptedAt, dateDisplayFormat)}`
@@ -130,6 +132,16 @@ export function AccountListItem({
             className="h-3.5 w-3.5 text-emerald-600"
             aria-label={t("accounts.actions.trustedAccess")}
           />
+        ) : null}
+        {reserved ? (
+          <Badge
+            variant="outline"
+            className="shrink-0 gap-1 border-violet-300 bg-violet-50 px-1.5 text-[11px] text-violet-700 dark:border-violet-500/30 dark:bg-violet-500/10 dark:text-violet-300"
+            title={t("accounts.listItem.reservedHint")}
+          >
+            <CalendarClock className="h-3 w-3" aria-hidden="true" />
+            {t("accounts.listItem.reserved")}
+          </Badge>
         ) : null}
         <StatusBadge status={status} title={statusEligibilityHint} />
       </div>

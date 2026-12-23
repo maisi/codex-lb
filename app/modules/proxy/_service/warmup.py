@@ -19,6 +19,7 @@ from app.core.auth.refresh import (
 )
 from app.core.clients.proxy import ProxyResponseError, UpstreamProxyRouteTrace, filter_inbound_headers
 from app.core.clients.proxy import compact_responses as core_compact_responses
+from app.core.clock import clock_for
 from app.core.config.dashboard_overrides import dashboard_overrides_bound, with_dashboard_overrides
 from app.core.config.settings import get_settings
 from app.core.config.settings_cache import get_settings_cache
@@ -28,6 +29,7 @@ from app.core.openai.requests import ResponsesCompactRequest
 from app.core.resilience.toggles import bind_resilience_toggles
 from app.core.upstream_proxy import UpstreamProxyRouteError
 from app.db.models import Account, AccountStatus
+from app.modules.accounts.schedule import account_reservation
 from app.modules.api_keys.service import ApiKeyData, ApiKeyUsageReservationData
 from app.modules.proxy._service.support import _call_with_supported_optional_kwargs, _request_log_client_fields
 from app.modules.proxy.helpers import _header_account_id, _normalize_error_code, _parse_openai_error
@@ -229,11 +231,16 @@ class _WarmupMixin:
             raise ValueError(f"Unsupported warmup mode: {mode}")
 
         proxy = cast(_WarmupServiceProtocol, self)
+        now = clock_for(proxy).time()
         async with proxy._repo_factory() as repos:
             all_accounts = await repos.accounts.list_accounts()
             latest_usage = await repos.usage.latest_by_account(window="primary")
             target_accounts = self._resolve_warmup_target_accounts(
-                [_snapshot_warmup_account(account) for account in all_accounts],
+                [
+                    _snapshot_warmup_account(account)
+                    for account in all_accounts
+                    if account_reservation(account.usage_schedule, now) is None
+                ],
                 api_key=api_key,
             )
             latest_usage_snapshots = {

@@ -3,8 +3,9 @@ from __future__ import annotations
 from datetime import datetime
 from typing import List
 
-from pydantic import Field, PrivateAttr, field_validator
+from pydantic import Field, PrivateAttr, field_validator, model_validator
 
+from app.modules.accounts.schedule import AccountSchedule
 from app.modules.shared.schemas import DashboardModel
 
 
@@ -79,6 +80,30 @@ class AccountAdditionalQuota(DashboardModel):
     secondary_window: AccountAdditionalWindow | None = None
 
 
+class AccountScheduleSettings(DashboardModel):
+    """Hours the operator keeps the account out of the pool; see ``AccountSchedule``."""
+
+    timezone: str
+    days: list[str]
+    reserved_from: str
+    reserved_until: str
+    five_hour_buffer: bool
+
+    @model_validator(mode="after")
+    def _validate_schedule(self) -> AccountScheduleSettings:
+        self.to_schedule()
+        return self
+
+    def to_schedule(self) -> AccountSchedule:
+        return AccountSchedule(
+            timezone=self.timezone,
+            days=tuple(self.days),
+            reserved_from=self.reserved_from,
+            reserved_until=self.reserved_until,
+            five_hour_buffer=self.five_hour_buffer,
+        )
+
+
 class AccountSummary(DashboardModel):
     account_id: str
     chatgpt_account_id: str | None = None
@@ -91,6 +116,11 @@ class AccountSummary(DashboardModel):
     plan_type: str
     routing_policy: str = Field(default="normal", pattern=r"^(normal|burn_first|preserve)$")
     status: str
+    schedule: AccountScheduleSettings | None = None
+    # Derived from the schedule and the clock when the summary is built. A null
+    # ``reserved_until`` on a reserved account means it has no foreseeable end.
+    reserved: bool = False
+    reserved_until: datetime | None = None
     security_work_authorized: bool = False
     # True when this instance BORROWS the account's tokens from a peer (token
     # vending) rather than owning/rotating them. Operators must not
@@ -201,6 +231,15 @@ class AccountRoutingPolicyUpdateRequest(DashboardModel):
 class AccountRoutingPolicyUpdateResponse(DashboardModel):
     account_id: str
     routing_policy: str
+
+
+class AccountScheduleUpdateRequest(DashboardModel):
+    schedule: AccountScheduleSettings | None
+
+
+class AccountScheduleUpdateResponse(DashboardModel):
+    account_id: str
+    schedule: AccountScheduleSettings | None
 
 
 class AccountDeleteResponse(DashboardModel):

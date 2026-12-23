@@ -2361,15 +2361,15 @@ class _HTTPBridgeStreamingMixin:
             if durable_lookup.account_id != retiring_account_id:
                 return False
             owner_retirement_attempted = True
+            wall_now = clock.time()
             retired = await self._durable_bridge.retire_continuity_owner_if_unavailable(
                 session_id=durable_lookup.session_id,
                 expected_account_id=retiring_account_id,
                 # ``request_deadline`` is monotonic and ``reset_at`` is wall
                 # clock, so project the remaining budget onto the epoch the
                 # account row uses rather than comparing the two directly.
-                recovery_deadline_epoch=int(
-                    clock.time() + max(0.0, request_deadline - clock.monotonic()),
-                ),
+                recovery_deadline_epoch=int(wall_now + max(0.0, request_deadline - clock.monotonic())),
+                now=wall_now,
             )
             if not retired:
                 return False

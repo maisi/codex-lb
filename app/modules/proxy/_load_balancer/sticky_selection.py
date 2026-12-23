@@ -823,6 +823,7 @@ async def run_sticky_selection_path(
                     legacy_sticky_key,
                     kind=StickySessionKind.CODEX_SESSION,
                     expected_account_id=sticky_existing_account_id,
+                    now=owner._clock.time(),
                 )
                 authoritative_legacy_owner = None
                 if not owner_retired:

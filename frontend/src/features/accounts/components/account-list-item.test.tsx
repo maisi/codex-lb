@@ -50,6 +50,19 @@ describe("AccountListItem", () => {
     expect(screen.queryByText(/chatgpt_acc_primary/)).not.toBeInTheDocument();
   });
 
+  it("marks an account only while its schedule reserves it", () => {
+    const { rerender } = render(
+      <AccountListItem account={createAccountSummary({ reserved: true })} selected={false} onSelect={vi.fn()} />,
+    );
+    expect(screen.getByText("Reserved")).toBeInTheDocument();
+    expect(screen.getByText("Active")).toBeInTheDocument();
+    expect(screen.queryByText("Normal")).not.toBeInTheDocument();
+
+    rerender(<AccountListItem account={createAccountSummary()} selected={false} onSelect={vi.fn()} />);
+    expect(screen.queryByText("Reserved")).not.toBeInTheDocument();
+    expect(screen.getByText("Normal")).toBeInTheDocument();
+  });
+
   it("omits the 5h row for weekly-only accounts", () => {
     const account = createAccountSummary({
       usage: {

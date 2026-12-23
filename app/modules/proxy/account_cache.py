@@ -13,8 +13,10 @@ from app.core.cache.invalidation import (
     NAMESPACE_ACCOUNT_SELECTION,
     get_cache_invalidation_poller,
 )
+from app.core.clock import REAL_CLOCK, Clock
 from app.db.models import Account, AccountStatus
 from app.db.session import SessionLocal, close_session
+from app.modules.accounts.schedule import account_reservation
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -107,14 +109,24 @@ class RoutingAvailabilityCache:
     snapshot rebuild). RATE_LIMITED and QUOTA_EXCEEDED deliberately do NOT map to
     unavailable, preserving cooldown-state bridge-session reuse.
 
+    The snapshot also carries each account's schedule. Whether an account is reserved
+    is evaluated per call, so the boundary needs no refresh and no invalidation.
+
     When the snapshot is unseeded (unit tests, poller not running) the cache degrades
     to the historical process-local set semantics.
     """
 
-    def __init__(self, session_factory: Callable[[], AsyncSession] | None = None) -> None:
+    def __init__(
+        self,
+        session_factory: Callable[[], AsyncSession] | None = None,
+        *,
+        clock: Clock = REAL_CLOCK,
+    ) -> None:
         self._session_factory = session_factory
+        self._clock = clock
         self._snapshot: dict[str, AccountStatus] | None = None
         self._local_marks: set[str] = set()
+        self._schedules: dict[str, str] = {}
 
     @property
     def seeded(self) -> bool:
@@ -130,8 +142,19 @@ class RoutingAvailabilityCache:
             self._snapshot[account_id] = AccountStatus.ACTIVE
         _request_account_routing_bump()
 
+    def set_schedule(self, account_id: str, usage_schedule: str | None) -> None:
+        """Apply a committed schedule change here before the next snapshot rebuild."""
+        if usage_schedule is None:
+            self._schedules.pop(account_id, None)
+        else:
+            self._schedules[account_id] = usage_schedule
+        _request_account_routing_bump()
+
+    def is_reserved(self, account_id: str) -> bool:
+        return account_reservation(self._schedules.get(account_id), self._clock.time()) is not None
+
     def is_unavailable(self, account_id: str) -> bool:
-        if account_id in self._local_marks:
+        if account_id in self._local_marks or self.is_reserved(account_id):
             return True
         snapshot = self._snapshot
         if snapshot is None:
@@ -161,11 +184,12 @@ class RoutingAvailabilityCache:
         factory = self._session_factory or SessionLocal
         session = factory()
         try:
-            result = await session.execute(select(Account.id, Account.status))
-            snapshot: dict[str, AccountStatus] = {account_id: status for account_id, status in result.all()}
+            rows = (await session.execute(select(Account.id, Account.status, Account.usage_schedule))).all()
         finally:
             await close_session(session)
+        snapshot: dict[str, AccountStatus] = {account_id: status for account_id, status, _ in rows}
         self._snapshot = snapshot
+        self._schedules = {account_id: schedule for account_id, _, schedule in rows if schedule is not None}
         self._local_marks = {
             account_id
             for account_id in self._local_marks
@@ -178,6 +202,7 @@ class RoutingAvailabilityCache:
         """Drop all state (snapshot back to unseeded). Test isolation helper."""
         self._snapshot = None
         self._local_marks.clear()
+        self._schedules.clear()
 
 
 _account_selection_cache = AccountSelectionCache()
@@ -214,11 +239,19 @@ def is_account_routing_unavailable(account_id: str) -> bool:
     return _routing_availability_cache.is_unavailable(account_id)
 
 
+def set_account_routing_schedule(account_id: str, usage_schedule: str | None) -> None:
+    _routing_availability_cache.set_schedule(account_id, usage_schedule)
+
+
+def is_account_reserved(account_id: str) -> bool:
+    return _routing_availability_cache.is_reserved(account_id)
+
+
 async def propagate_account_routing_change() -> bool:
     """Durably bump the ``account_routing`` namespace before returning.
 
-    Used by API-endpoint mutation paths (pause/reactivate/delete, OAuth re-auth,
-    proxy-binding reactivation) so the cross-replica signal is written before the
+    Used by API-endpoint mutation paths (pause/reactivate/delete, schedule, OAuth
+    re-auth, proxy-binding reactivation) so the cross-replica signal is written before the
     HTTP response returns. Returns False when no poller is wired or the bump failed
     after retries; the coalesced bump enqueued by ``mark_``/``clear_`` remains the
     fallback path.

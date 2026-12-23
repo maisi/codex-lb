@@ -46,6 +46,8 @@ from app.modules.accounts.schemas import (
     AccountReactivateResponse,
     AccountRoutingPolicyUpdateRequest,
     AccountRoutingPolicyUpdateResponse,
+    AccountScheduleUpdateRequest,
+    AccountScheduleUpdateResponse,
     AccountsResponse,
     AccountTrendsResponse,
     AccountUpdateRequest,
@@ -456,6 +458,20 @@ async def update_account_routing_policy(
     if not success:
         raise DashboardNotFoundError("Account not found", code="account_not_found")
     return AccountRoutingPolicyUpdateResponse(account_id=account_id, routing_policy=payload.routing_policy)
+
+
+@router.put("/{account_id}/schedule", response_model=AccountScheduleUpdateResponse)
+async def update_account_schedule(
+    account_id: str,
+    payload: AccountScheduleUpdateRequest,
+    _write_access=Depends(require_dashboard_permission(Permission.ACCOUNTS_WRITE)),
+    context: AccountsContext = Depends(get_accounts_context),
+) -> AccountScheduleUpdateResponse:
+    schedule = payload.schedule.to_schedule() if payload.schedule is not None else None
+    success = await context.service.set_schedule(account_id, schedule)
+    if not success:
+        raise DashboardNotFoundError("Account not found", code="account_not_found")
+    return AccountScheduleUpdateResponse(account_id=account_id, schedule=payload.schedule)
 
 
 @router.delete("/{account_id}", response_model=AccountDeleteResponse)

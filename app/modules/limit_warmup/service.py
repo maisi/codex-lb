@@ -25,6 +25,7 @@ from app.core.utils.time import naive_utc_to_epoch, utcnow
 from app.db.models import Account, AccountLimitWarmup, AccountStatus, DashboardSettings, UsageHistory
 from app.modules.accounts.auth_manager import AuthManager
 from app.modules.accounts.repository import AccountsRepository
+from app.modules.accounts.schedule import account_reservation
 from app.modules.accounts.token_vending import vend_authority_for_account
 from app.modules.usage.mappers import usage_history_to_window_row
 
@@ -178,6 +179,8 @@ class StreamingLimitWarmupSender:
                         error_message = "Account no longer exists"
                     elif not fresh_account.limit_warmup_enabled:
                         error_message = "Limit warm-up is disabled for this account"
+                    elif _account_is_reserved(fresh_account):
+                        error_message = "Account is reserved by its schedule"
                     else:
                         error_message = f"Account status is {fresh_account.status.value}"
                     return LimitWarmupSendResult(
@@ -720,8 +723,15 @@ def _selected_windows(value: str) -> tuple[str, ...]:
     return ()
 
 
+def _account_is_reserved(account: Account) -> bool:
+    return account_reservation(account.usage_schedule, time.time()) is not None
+
+
 def _account_is_safe_candidate(account: Account) -> bool:
     if account.status != AccountStatus.ACTIVE:
+        return False
+    # A warm-up opens a 5-hour window, which reserved hours exist to prevent.
+    if _account_is_reserved(account):
         return False
     # Borrowed accounts are owned by a peer and vended lazily on the live request
     # path; a background warm-up send here would use a stale vended access token

@@ -88,6 +88,18 @@ describe("useAccounts", () => {
     });
     expect(routingPolicyResult.routingPolicy).toBe("preserve");
 
+    const schedule = {
+      timezone: "Europe/Vienna",
+      days: ["mon" as const],
+      reservedFrom: "08:00",
+      reservedUntil: "20:00",
+      fiveHourBuffer: true,
+    };
+    await result.current.scheduleMutation.mutateAsync({ accountId: firstAccountId as string, schedule });
+    await waitFor(() => expect(result.current.accountsQuery.data?.[0]?.schedule).toEqual(schedule));
+    await result.current.scheduleMutation.mutateAsync({ accountId: firstAccountId as string, schedule: null });
+    await waitFor(() => expect(result.current.accountsQuery.data?.[0]?.schedule).toBeNull());
+
     const imported = await result.current.importMutation.mutateAsync(
       new File(["{}"], "auth.json", { type: "application/json" }),
     );

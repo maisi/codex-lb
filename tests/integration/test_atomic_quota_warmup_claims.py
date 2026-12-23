@@ -286,8 +286,8 @@ async def test_claim_refuses_spent_credit_budget_after_stale_gate_read(monkeypat
             status="planned",
         )
 
-    async def gate_always_allows(self, *, settings, account, model, force_probe):
-        del self, settings, account, model, force_probe
+    async def gate_always_allows(self, *, settings, account, model, force_probe, planned):
+        del self, settings, account, model, force_probe, planned
         return True, "ready"
 
     async def fail_send(self, *, account, model, request_id):

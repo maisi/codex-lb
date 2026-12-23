@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import cast
@@ -238,9 +239,11 @@ async def test_proxy_stream_bare_session_spills_under_cap_without_rebinding(asyn
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("unavailable_because", ["quota_exceeded", "reserved"])
 async def test_codex_goal_restart_retires_unavailable_legacy_owner_and_stays_on_replacement(
     async_client,
     monkeypatch,
+    unavailable_because,
 ):
     from sqlalchemy import select
 
@@ -311,9 +314,22 @@ async def test_codex_goal_restart_retires_unavailable_legacy_owner_and_stays_on_
     assert healthy_response.status_code == 200
     assert seen == ["acc_goal_restart_owner"]
 
-    async with SessionLocal() as session:
-        await session.execute(update(Account).where(Account.id == owner_id).values(status=AccountStatus.QUOTA_EXCEEDED))
-        await session.commit()
+    if unavailable_because == "quota_exceeded":
+        async with SessionLocal() as session:
+            await session.execute(
+                update(Account).where(Account.id == owner_id).values(status=AccountStatus.QUOTA_EXCEEDED)
+            )
+            await session.commit()
+    else:
+        schedule = {
+            "timezone": "UTC",
+            "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+            "reservedFrom": "00:00",
+            "reservedUntil": "00:00",
+            "fiveHourBuffer": False,
+        }
+        saved = await async_client.put(f"/api/accounts/{owner_id}/schedule", json={"schedule": schedule})
+        assert saved.status_code == 200
 
     restart_response = await async_client.post(
         "/backend-api/codex/responses",
@@ -606,6 +622,7 @@ async def test_codex_goal_restart_cas_miss_reloads_concurrently_rebound_raw_owne
         *,
         kind: StickySessionKind,
         expected_account_id: str,
+        now: float,
     ) -> bool:
         nonlocal race_count
         if key == raw_session and race_count == 0:
@@ -618,6 +635,7 @@ async def test_codex_goal_restart_cas_miss_reloads_concurrently_rebound_raw_owne
             key,
             kind=kind,
             expected_account_id=expected_account_id,
+            now=now,
         )
 
     seen: list[str] = []
@@ -2427,6 +2445,7 @@ async def test_unavailable_owner_tombstone_compare_and_set_preserves_concurrent_
             key,
             kind=StickySessionKind.CODEX_SESSION,
             expected_account_id="acc_restart_cas_old",
+            now=time.time(),
         )
         row = await session.scalar(
             select(StickySession).where(

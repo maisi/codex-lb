@@ -131,6 +131,9 @@ export function createAccountSummary(
 		planType: "plus",
 		routingPolicy: "normal",
 		status: "active",
+		schedule: null,
+		reserved: false,
+		reservedUntil: null,
 		securityWorkAuthorized: false,
 		usage: {
 			primaryRemainingPercent: 82,

@@ -78,6 +78,29 @@ Limit warm-up sends **one small real request** (using the configured warm-up mod
 
 ---
 
+### Reserved hours
+
+Reserved hours keep an account for yourself at set times and give it to the pool the rest of the day. Set them per account under **Accounts → select an account → Reserved hours**: start and end time, weekdays, and timezone. Accounts without reserved hours behave as before.
+
+While its hours are running, the account is treated like a paused one: it gets no pooled requests and no automatic warm-ups, and threads that were using it move to another account. A response that is already streaming still finishes. The account's status stays **Active**; the list shows a **Reserved** marker next to it.
+
+**Keep a full 5-hour quota** (on for new schedules) also stops the pool five hours before your hours begin. Any 5-hour window the pool opened has then expired when you start.
+
+| Your hours 08:00–20:00 | Pool uses the account |
+|---|---|
+| with the 5-hour buffer | 20:00–03:00 |
+| without it | 20:00–08:00; your day can start inside a window the pool has already used |
+
+Good to know:
+
+- An end time at or before the start time runs into the next day. The selected weekday is the day the range starts.
+- The weekly quota is shared. What the pool uses at night still counts against it.
+- A request tied to the reserved account, for example through an uploaded file or a `previous_response_id`, fails until the hours end, as it does for a paused account.
+- If every account is reserved, requests fail and the error names the schedule.
+- Actions you start yourself, such as **Force probe**, still reach the account.
+
+See the [reserved-hours contract](https://github.com/Soju06/codex-lb/blob/main/openspec/specs/account-routing/spec.md) and [rationale](https://github.com/Soju06/codex-lb/blob/main/openspec/specs/account-routing/context.md).
+
 *Specs: [account-routing](https://github.com/Soju06/codex-lb/tree/main/openspec/specs/account-routing) · [frontend-architecture](https://github.com/Soju06/codex-lb/tree/main/openspec/specs/frontend-architecture) · [usage-refresh-policy](https://github.com/Soju06/codex-lb/tree/main/openspec/specs/usage-refresh-policy)*
 
 ## HTTP to WebSocket promotion

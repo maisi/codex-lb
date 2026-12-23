@@ -9,10 +9,12 @@ import { cn } from "@/lib/utils";
 import { usePrivacyStore } from "@/hooks/use-privacy";
 import { AccountActions } from "@/features/accounts/components/account-actions";
 import { AccountProxyBinding } from "@/features/accounts/components/account-proxy-binding";
+import { AccountSchedule } from "@/features/accounts/components/account-schedule";
 import { AccountTokenInfo } from "@/features/accounts/components/account-token-info";
 import { AccountUsagePanel } from "@/features/accounts/components/account-usage-panel";
 import type {
   AccountRoutingPolicy,
+  AccountSchedule as AccountScheduleSettings,
   AccountSummary,
   AccountUsageResetCredits,
 } from "@/features/accounts/schemas";
@@ -46,6 +48,7 @@ export type AccountDetailProps = {
     accountId: string,
     routingPolicy: AccountRoutingPolicy,
   ) => void;
+  onScheduleSave: (accountId: string, schedule: AccountScheduleSettings | null) => Promise<unknown>;
   onSecurityWorkAuthorizedChange: (accountId: string, enabled: boolean) => void;
   upstreamProxyAdmin?: UpstreamProxyAdmin | null;
   onProxyBindingSave?: (accountId: string, payload: AccountProxyBindingRequest) => Promise<unknown>;
@@ -73,6 +76,7 @@ export function AccountDetail({
   showResetCreditExpiryBadge = true,
   onLimitWarmupChange,
   onRoutingPolicyChange,
+  onScheduleSave,
   onSecurityWorkAuthorizedChange,
   upstreamProxyAdmin = null,
   onProxyBindingSave,
@@ -164,6 +168,13 @@ export function AccountDetail({
           onTestEndpoint={onProxyEndpointTest}
         />
       ) : null}
+      <AccountSchedule
+        key={`schedule-${account.accountId}`}
+        account={account}
+        busy={busy}
+        readOnly={readOnly}
+        onSave={onScheduleSave}
+      />
       <AccountUsagePanel
         account={account}
         trends={trends}

@@ -60,6 +60,7 @@ from app.core.usage.refresh_policy import usage_freshness_horizon_seconds
 from app.core.utils.time import to_utc_naive, utcnow
 from app.db.models import Account, AccountStatus, AdditionalUsageHistory, StickySessionKind, UsageHistory
 from app.db.snapshot import clone_row
+from app.modules.accounts.schedule import account_reservation
 from app.modules.proxy import routing_trace
 from app.modules.proxy._load_balancer.error_rate import (
     record_outcome_locked,
@@ -1163,7 +1164,7 @@ class LoadBalancer:
                     error_code=OPPORTUNISTIC_BURN_WINDOW_CLOSED,
                 )
             if error_message == "No available accounts" and not owner_restricted_selection:
-                set_degraded("all upstream accounts are unavailable")
+                set_degraded(_unavailable_pool_reason(selection_inputs.accounts, self._clock.time()))
                 error_message = _format_degraded_error_message(error_message)
             elif (
                 not owner_restricted_selection
@@ -2264,6 +2265,10 @@ def _build_states(
     account_map: dict[str, Account] = {}
 
     for account in accounts:
+        # Evaluated here rather than when the inputs load: the snapshot outlives a
+        # schedule boundary, and its account count doubles as ownership proof.
+        if account_reservation(account.usage_schedule, now) is not None:
+            continue
         secondary_entry: UsageHistory | AdditionalUsageHistory | None = latest_secondary.get(account.id)
         if account.id not in ignore_standard_quota_account_ids:
             secondary_entry = _select_long_window_entry(
@@ -2584,6 +2589,12 @@ def _is_upstream_circuit_breaker_open(circuit_breaker_enabled: bool) -> bool:
     if not circuit_breaker_enabled:
         return False
     return are_all_account_circuit_breakers_open()
+
+
+def _unavailable_pool_reason(accounts: Collection[Account], now: float) -> str:
+    if accounts and all(account_reservation(account.usage_schedule, now) is not None for account in accounts):
+        return "all accounts are reserved by their schedule"
+    return "all upstream accounts are unavailable"
 
 
 def _format_degraded_error_message(message: str | None) -> str:
