@@ -115,7 +115,7 @@ services:
     restart: unless-stopped
 
   postgres-upgrade:
-    image: pgautoupgrade/pgautoupgrade:18-alpine@sha256:48b44882565694a297c62b07e8384b89c0e4264b169b67a655569974752327d0
+    image: pgautoupgrade/pgautoupgrade:18-alpine@sha256:2d289087b20924322e97841d845f03ad7e6df921f736d813f62c7f28e7eee3a1
     profiles: ["postgres-upgrade"]
     environment:
       POSTGRES_USER: codex_lb
